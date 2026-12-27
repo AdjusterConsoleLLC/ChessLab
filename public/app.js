@@ -1,3 +1,5 @@
+import { track, chooseStep } from "./training-plan.js";
+import { decisions, summarize } from "./fair-play.js";
 import { reconcile } from "./recovery.js";
 import { sharedCoach } from "./shared-coach.js";
 import { matchChat } from "./match-chat.js";
@@ -1037,6 +1039,7 @@ function position(x, n = x.moves.length) {
   return p;
 }
 function begin(x = game(start, cfg.line || [])) {
+  fairJob = null;
   if (match && x !== match.game) leaveMatch();
   quitQueue();
   mic.stop();
@@ -1187,6 +1190,7 @@ function finish(reason, winner) {
   ground.cancelPremove();
   close();
   study(g);
+  monitorGame(g);
   notice(reason + " · " + g.result);
 }
 function resign() {
@@ -1201,6 +1205,7 @@ setInterval(() => {
   if (friend && match?.sync && now - match.lastSeen > 8000) {
     if (!match.lost) {
       match.lost = true;
+      (g.interrupted ??= []).push(g.moves.length);
       notice("Connection interrupted · clocks paused");
     }
     return;
@@ -1850,7 +1855,11 @@ function studyPanel() {
         )
       : "") +
     (g.opponent
-      ? row(resumeButton(g) + btn("Player options", () => safety(g)))
+      ? row(
+          resumeButton(g) +
+            (g.result !== "*" ? fairButton(g) : "") +
+            btn("Player options", () => safety(g)),
+        )
       : "") +
     row(
       "<b>" +
@@ -2018,6 +2027,13 @@ async function review() {
         side: m.color,
       });
       before = after;
+    }
+    for (const [i, r] of a.entries()) {
+      const old = x.report?.[i];
+      if (old?.best === r.best && old.due) {
+        r.due = old.due;
+        r.streak = old.streak;
+      }
     }
     x.report = a;
     if (state === "study" && g === x) refreshReview();
@@ -2417,6 +2433,7 @@ function trainingPanel() {
         ? btn(
             "Hint",
             () => {
+              assist(lesson);
               lesson.feedback = idea(c.fen(), lesson.moves[0]);
               panel();
               arrow(
@@ -2435,7 +2452,11 @@ function trainingPanel() {
               black: "Black",
             }),
           )) +
-      (lesson.generated ? lessonTools(lesson) : "") +
+      (lesson.guided
+        ? guidedTools(lesson)
+        : lesson.generated
+          ? lessonTools(lesson)
+          : "") +
       btn("Training menu", training, "arrow-left")
     );
   return (
@@ -2527,6 +2548,144 @@ function savedDrills() {
     "graduation-cap",
   );
 }
+function guidedCard() {
+  const { week, previous, today } = track(cfg.sessions);
+  const goal = cfg.dailyGoal || 5;
+  const details = chooseStep(mistakes(), weakness, cfg.sessions);
+  const describe = (x) =>
+    x.count ? x.first + "/" + x.count + " unassisted" : "No drills";
+  return (
+    '<section class="card stack" id=guidedPlan>' +
+    row(
+      "<b>Daily practice</b>" +
+        sp +
+        label("Goal") +
+        select([3, 5, 10], goal, (n) => {
+          cfg.dailyGoal = Number(n);
+          save();
+          panel();
+        }),
+    ) +
+    '<progress style="width:100%;accent-color:var(--green)" value="' +
+    Math.min(today.count, goal) +
+    '" max="' +
+    goal +
+    '"></progress>' +
+    "<small>Today · " +
+    today.count +
+    "/" +
+    goal +
+    " solved · " +
+    today.first +
+    " unassisted</small>" +
+    "<b>Focus · " +
+    esc(details.focus) +
+    "</b><small>" +
+    details.due +
+    " due mistakes. Guided practice starts with your games, then generates new positions. Hints and retries count as assisted.</small>" +
+    btn(
+      cfg.guided
+        ? "Resume guided practice"
+        : today.count >= goal
+          ? "Extra guided practice"
+          : "Start guided practice",
+      guidedNext,
+      "graduation-cap",
+      "primary",
+    ) +
+    "<small>Last 7 days · " +
+    week.days +
+    " active · " +
+    describe(week) +
+    "<br>Prior 7 days · " +
+    describe(previous) +
+    "</small></section>"
+  );
+}
+async function guidedNext() {
+  if (view !== "Training") return;
+  const saved = cfg.guided;
+  if (saved) {
+    const x = games.find((x) => x.id === saved.gameId);
+    if (!saved.gameId || x?.report?.[saved.i]?.best === saved.moves[0]) {
+      drill(
+        saved.name,
+        saved.fen,
+        saved.moves,
+        saved.auto,
+        saved.mate,
+        saved.gameId ? { x, i: saved.i } : undefined,
+      );
+      lesson.failed = saved.assisted;
+      lesson.solution = saved.moves;
+      lesson.guided = true;
+      panel();
+      return;
+    }
+    delete cfg.guided;
+    save();
+  }
+  const step = chooseStep(mistakes(), weakness, cfg.sessions);
+  if (step.retry) retry(step.retry.x, step.retry.i);
+  else {
+    const old = lesson;
+    await generateLesson(step.mode);
+    if (
+      view !== "Training" ||
+      state !== "drill" ||
+      lesson === old ||
+      !lesson?.generated
+    )
+      return;
+  }
+  lesson.guided = true;
+  lesson.solution ??= [...lesson.moves];
+  cfg.guided = {
+    name: lesson.name,
+    fen: lesson.start,
+    moves: [...lesson.solution],
+    mate: lesson.mate,
+    auto: lesson.auto,
+    gameId: lesson.retryInfo?.x.id,
+    i: lesson.retryInfo?.i,
+  };
+  save();
+  panel();
+}
+function assist(l) {
+  if (!l || l.done) return;
+  l.failed = true;
+  if (l.guided && cfg.guided) {
+    cfg.guided.assisted = true;
+    save();
+  }
+}
+function guidedTools(l) {
+  const today = track(cfg.sessions).today,
+    goal = cfg.dailyGoal || 5;
+  return (
+    '<div class="card stack"><b>' +
+    (today.count >= goal ? "Daily goal reached" : "Guided practice") +
+    " · " +
+    today.count +
+    "/" +
+    goal +
+    "</b><small>" +
+    today.first +
+    " solved without help today</small>" +
+    (l.done
+      ? btn(
+          today.count >= goal ? "Keep practicing" : "Next guided drill",
+          guidedNext,
+          "arrow-right",
+          "primary",
+        )
+      : "") +
+    btn("Explain solution", () => coachLesson(l), "lightbulb") +
+    "</div>"
+  );
+}
+
 function plan() {
   let a = mistakes(),
     due = a.filter(
@@ -2546,15 +2705,11 @@ function plan() {
     ),
   ].slice(0, 5);
   return (
-    "<h2>Your training plan</h2><p>Today · " +
-    (cfg.sessions || []).filter(
-      (s) => new Date(s.date).toDateString() === new Date().toDateString(),
-    ).length +
-    "/5 drills · " +
+    "<h2>Your training plan</h2>" +
+    guidedCard() +
+    "<p>" +
     a.filter((r) => r.streak >= 2).length +
-    " past mistakes solved twice in a row.</p><p>Focus on " +
-    focus +
-    ". " +
+    " past mistakes solved twice in a row.</p><p>" +
     (a.length
       ? "Review " +
         Math.min(5, due.length) +
@@ -2686,7 +2841,7 @@ function checkDrill(m) {
     correct = l.mate ? c.isCheckmate() : l.moves[0] === m.san;
   if (!correct) {
     c.undo();
-    l.failed = true;
+    assist(l);
     l.feedback =
       "Try again. " +
       (l.mate ? "Find a forcing check." : idea(c.fen(), l.moves[0]));
@@ -2700,9 +2855,17 @@ function checkDrill(m) {
         const card = cfg.reviewDrills.shift();
         if (l.failed) cfg.reviewDrills.push(card);
       }
+      if (l.guided) delete cfg.guided;
       cfg.sessions = [
         ...(cfg.sessions || []),
-        { date: Date.now(), first: !l.failed },
+        {
+          date: Date.now(),
+          first: !l.failed,
+          topic: l.retryInfo
+            ? weakness(l.retryInfo.x.report[l.retryInfo.i])
+            : l.name,
+          guided: !!l.guided,
+        },
       ].slice(-365);
       save();
       state = "done";
@@ -3155,6 +3318,7 @@ function restored(r, link, agreed) {
     (g.elapsed ??= []).push(null);
     match.moveStart = r.start;
   }
+  (g.interrupted ??= []).push(agreed.moves.length);
   g.moves = agreed.moves;
   g.clock = agreed.clock;
   g.offered = false;
@@ -3964,6 +4128,7 @@ function newRound(side, restore) {
   if (restore) {
     match.game = restore;
     restore.reason = "";
+    (restore.interrupted ??= []).push(restore.moves.length);
     begin(restore);
     return;
   }
@@ -4414,6 +4579,7 @@ async function generateLesson(request) {
   }
 }
 async function coachLesson(l) {
+  assist(l);
   const line = l.solution.join(" ");
   l.feedback = "Engine line · " + line + " — " + idea(l.start, l.solution[0]);
   panel();
@@ -4847,47 +5013,300 @@ async function blockPlayer(n) {
   close();
   notice("Blocked " + n);
 }
-function fairSummary(x) {
-  if (!x.report)
-    return "<p>Run game review to compare opponent moves with the engine.</p>";
-  const rows = x.report
-    .map((r, i) => ({ ...r, i }))
-    .filter((r) => r.side !== x.me);
-  const hits = rows.filter((r) => r.best === x.moves[r.i]);
-  const times = rows.map((r) => x.elapsed?.[r.i]).filter(Number.isFinite);
-  const avgTime = times.reduce((a, b) => a + b, 0) / Math.max(1, times.length);
-  const variation = Math.sqrt(
-    times.reduce((a, b) => a + (b - avgTime) ** 2, 0) /
-      Math.max(1, times.length),
-  );
+let fairWorker, fairJob;
+function monitorGame(x) {
+  if (
+    !x.opponent ||
+    x.result === "*" ||
+    x.fairScan ||
+    x.moves.length < 24 ||
+    cfg.autoFair === false
+  )
+    return;
+  setTimeout(() => {
+    if (g === x && state === "study" && !fairJob) scanFair(x);
+  }, 600);
+}
+async function scanFair(x) {
+  if (
+    !x.opponent ||
+    x.result === "*" ||
+    g !== x ||
+    state !== "study" ||
+    fairJob
+  )
+    return;
+  const job = (fairJob = { game: x, percent: 0 });
+  const valid = () => fairJob === job && state === "study" && g === x;
+  const rows = [],
+    p = new Chess(x.start);
+  try {
+    for (const [i, san] of x.moves.entries()) {
+      if (!valid()) return;
+      if (p.turn() !== x.me) {
+        const moves = p.moves();
+        const skip =
+          moves.length === 1
+            ? "Forced"
+            : book.has([...p.history(), san].join(" "))
+              ? "Book"
+              : null;
+        if (skip) rows[i] = { skip };
+        else {
+          fairWorker ??= engine();
+          const [first, second] = await fairWorker(p.fen(), 13, 2);
+          if (!valid()) return;
+          if (!first || !second) throw Error();
+          rows[i] = {
+            best: first.line[0],
+            alt: second.line[0],
+            gap: Math.max(0, first.score - second.score),
+            phase: x.report?.[i]?.phase,
+          };
+        }
+      }
+      p.move(san);
+      job.percent = Math.round(((i + 1) * 100) / x.moves.length);
+      if ($("#scanProgress"))
+        $("#scanProgress").textContent = job.percent + "%";
+    }
+    if (!valid()) return;
+    x.fairScan = { rows, depth: 13 };
+    await persist(x);
+  } catch {
+    if (valid())
+      notice("Could not finish the fair-play scan. Retry from review.");
+  } finally {
+    if (fairJob === job) {
+      fairJob = null;
+      if (g === x && state === "study") {
+        if (dialog.open && $("#fairDetails")) fairDetails(x);
+        panel();
+      }
+    }
+  }
+}
+function fairButton(x) {
+  const s = summarize(decisions(x));
+  const title =
+    fairJob?.game === x
+      ? "Scanning…"
+      : x.fairScan && s.flags.length
+        ? "Fair play · " + s.flags.length + " signals"
+        : "Fair play";
+  return btn(title, () => fairDetails(x), "shield-check", "tiny");
+}
+function fairChart(rows) {
+  const timed = rows.filter((r) => r.seconds != null);
+  if (!timed.length) return "";
+  const max = Math.max(1, ...timed.map((r) => r.seconds));
   return (
-    "<p>Opponent · " +
-    hits.length +
-    "/" +
-    rows.length +
-    " engine first choices" +
-    (times.length
-      ? " · " +
-        avgTime.toFixed(1) +
-        " s per move, standard deviation " +
-        variation.toFixed(1) +
-        " s"
-      : "") +
-    "</p><small>" +
-    (rows.length >= 15 && hits.length >= rows.length * 0.9
-      ? "High engine agreement. "
-      : "") +
-    (times.length >= 15 && avgTime > 2 && variation < 0.6
-      ? "Very uniform timing. "
-      : "") +
-    "Forced lines, openings and connection delays affect these signals. They cannot establish cheating.</small>"
+    "<details class=fairChart><summary>Move time chart · peak " +
+    max.toFixed(1) +
+    " s</summary><small>Bar height shows observed time. Green marks a first choice, blue another move and gray an excluded or unscored move.</small><div>" +
+    rows
+      .map((r) => {
+        const label =
+          Math.floor(r.i / 2) +
+          1 +
+          (r.i % 2 ? "… " : ". ") +
+          r.san +
+          " · " +
+          (r.seconds == null ? "No time" : r.seconds.toFixed(1) + " s") +
+          " · " +
+          (r.excluded ||
+            (!r.best ? "Unscored" : r.hit ? "First choice" : "Other move"));
+        return (
+          '<button title="' +
+          esc(label) +
+          '" aria-label="' +
+          esc(label) +
+          '" ' +
+          act(() => {
+            if (following())
+              return notice("Request board control to navigate.");
+            close();
+            jump(r.i);
+          }) +
+          '><span style="height:' +
+          Math.max(4, (100 * (r.seconds || 0)) / max) +
+          "%;background:" +
+          (!r.best || r.excluded
+            ? "#9298a3"
+            : r.hit
+              ? "var(--green)"
+              : "#5896cb") +
+          '"></span></button>'
+        );
+      })
+      .join("") +
+    "</div></details>"
   );
 }
+function fairDetails(x, filter = "All moves") {
+  if (state !== "study" || x !== g || x.result === "*") return;
+  const rows = decisions(x),
+    s = summarize(rows),
+    active = fairJob?.game === x;
+  const earlier = games
+    .filter(
+      (y) =>
+        y !== x &&
+        y.opponent === x.opponent &&
+        y.player === x.player &&
+        y.pool === x.pool &&
+        y.fairScan &&
+        y.date < x.date,
+    )
+    .slice(0, 10);
+  const baseline = summarize(earlier.flatMap((y) => decisions(y)));
+  const shown = rows.filter(
+    (r) =>
+      filter === "All moves" ||
+      (filter === "Large gap"
+        ? r.gap >= 100
+        : filter === "Excluded"
+          ? r.excluded
+          : r.hit && !r.excluded),
+  );
+  const status = x.fairScan
+    ? "Stockfish · depth 13"
+    : x.report
+      ? "Game review · depth 10"
+      : "Timing only";
+  modal(
+    "Fair play · " + esc(x.opponent),
+    "<div class=stack id=fairDetails>" +
+      row(
+        "<small>" +
+          status +
+          "</small>" +
+          sp +
+          (active
+            ? "<b id=scanProgress>" +
+              fairJob.percent +
+              "%</b>" +
+              btn("Stop", () => {
+                fairJob = null;
+                fairDetails(x);
+                panel();
+              })
+            : btn(
+                x.fairScan ? "Rescan" : "Run scan",
+                () => {
+                  if (fairJob) return notice("Another scan is finishing.");
+                  scanFair(x);
+                  fairDetails(x);
+                },
+                "scan",
+                "primary",
+              )),
+      ) +
+      "<small>Local analysis only. These patterns cannot establish cheating. Openings, tactics, connection delays and engine depth affect the results.</small>" +
+      (x.fairScan || x.report
+        ? '<div class="fairMetrics">' +
+          [
+            [s.hits + "/" + s.total, "First choices"],
+            [s.strong + "/" + s.critical, "Large gaps matched"],
+            [s.longest, "Longest matching run"],
+            [
+              s.timed ? s.median.toFixed(1) + " s" : "—",
+              "Median · " + s.timed + " timed",
+            ],
+          ]
+            .map(
+              ([v, k]) => "<div><b>" + v + "</b><small>" + k + "</small></div>",
+            )
+            .join("") +
+          "</div>" +
+          "<small>Excluded " +
+          s.excluded +
+          " book or forced moves. Large gap means at least 100 centipawns between the top two lines. Timing excludes sub-half-second moves, recorded interruptions and daily games.</small>" +
+          (baseline.total && x.fairScan
+            ? "<small>Previous " +
+              earlier.length +
+              " scanned games here against this player in " +
+              esc(x.pool) +
+              " · " +
+              baseline.hits +
+              "/" +
+              baseline.total +
+              " first choices.</small>"
+            : "") +
+          (s.flags.length
+            ? s.flags.map((f) => "<b>• " + esc(f) + "</b>").join("")
+            : "<small>" +
+              (s.total < 20
+                ? "Small sample · fewer than 20 eligible moves."
+                : "No review thresholds reached.") +
+              "</small>")
+        : "<small>Run a scan for engine comparisons.</small>") +
+      fairChart(rows) +
+      row(
+        select(
+          ["All moves", "Large gap", "First choices", "Excluded"],
+          filter,
+          (v) => fairDetails(x, v),
+        ) +
+          btn(
+            cfg.autoFair === false ? "Auto scan off" : "Auto scan on",
+            () => {
+              cfg.autoFair = cfg.autoFair === false;
+              save();
+              fairDetails(x, filter);
+            },
+            "",
+            "tiny",
+          ),
+      ) +
+      "<small>Automatic scans start after 24 plies in completed PvP games. Select a move to inspect its starting position.</small>" +
+      '<div class="stack scroll" style="max-height:26vh">' +
+      (shown
+        .map((r) =>
+          row(
+            btn(
+              Math.floor(r.i / 2) + 1 + (r.i % 2 ? "… " : ". ") + esc(r.san),
+              () => {
+                if (following())
+                  return notice("Request board control to navigate.");
+                close();
+                jump(r.i);
+              },
+              "",
+              "tiny",
+            ) +
+              "<small>" +
+              esc(
+                r.excluded ||
+                  (r.best
+                    ? (r.hit ? "✓ " : "Best ") +
+                      r.best +
+                      (r.alt
+                        ? " vs " +
+                          r.alt +
+                          " · " +
+                          (r.gap >= 8000 ? "mate line" : r.gap + " cp")
+                        : "")
+                    : "Pending"),
+              ) +
+              "</small>" +
+              sp +
+              "<small>" +
+              (r.seconds == null ? "—" : r.seconds.toFixed(1) + "s") +
+              "</small>",
+          ),
+        )
+        .join("") || "<small>No moves in this filter.</small>") +
+      "</div></div>" +
+      btn("Player options", () => safety(x), "user-round"),
+  );
+}
+
 function safety(x) {
   const n = x.opponent;
   modal(
     "Player options · " + esc(n),
-    (x.result === "*" ? "" : fairSummary(x)) +
+    (x.result === "*" ? "" : fairButton(x)) +
       (match?.chat
         ? btn("Disconnect chat and voice", () => {
             match.chat.close();

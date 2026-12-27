@@ -938,3 +938,13 @@ button.bookControl:hover {
 .jointCoach article button{margin-right:6px}
 .jointCoach input{min-width:0;flex:1}
 .jointCoach form button.primary{width:auto;flex:none}
+.fairMetrics{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.fairMetrics>div{display:grid;background:var(--bg);padding:8px;border-radius:8px}
+.fairMetrics b{font-size:1.18em}
+#fairDetails{max-height:74vh;overflow:auto;padding-right:4px}
+#fairDetails small,#guidedPlan small{line-height:1.4}
+#guidedPlan select{width:auto}
+.fairChart summary{cursor:pointer;font-weight:600}
+.fairChart>div{display:flex;align-items:end;overflow-x:auto;gap:3px;height:72px;padding:5px 0}
+.fairChart button{display:flex;align-items:end;flex:1 0 10px;min-width:10px;max-width:26px;height:100%;padding:0;border:0;background:var(--bg)}
+.fairChart button span{display:block;width:100%;border-radius:3px}

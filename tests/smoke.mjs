@@ -71,6 +71,35 @@ try {
     console.log(mode, (await p.innerText("#panel")).slice(0, 130));
     await click(p, "Training menu");
   }
+  await click(p, "Start guided practice");
+  await click(p, "Hint");
+  const saved = await p.evaluate(
+    () => JSON.parse(desktop.prefs()["prefs:Anna"]).guided,
+  );
+  if (!saved?.assisted) throw Error("Hint not recorded");
+  await click(p, "Training menu");
+  await click(p, "Resume guided practice");
+  const { Chess } = await import("../public/chess.js");
+  const puzzle = new Chess(saved.fen);
+  for (let i = 0; i < saved.moves.length; i++) {
+    const m = puzzle.move(saved.moves[i]);
+    if (i % 2) continue;
+    const board = await p.locator("cg-board").boundingBox();
+    for (const square of [m.from, m.to]) {
+      const f = "abcdefgh".indexOf(square[0]),
+        r = Number(square[1]) - 1;
+      await p.mouse.click(
+        board.x + (board.width * ((m.color === "w" ? f : 7 - f) + 0.5)) / 8,
+        board.y + (board.height * ((m.color === "w" ? 7 - r : r) + 0.5)) / 8,
+      );
+    }
+    if (saved.mate) break;
+    await p.waitForTimeout(300);
+  }
+  await click(p, "Next guided drill");
+  await click(p, "Training menu");
+  await p.waitForSelector('#guidedPlan:has-text("1/5 solved")');
+  console.log("Guided session resume, progress and next drill passed");
   const q = await launch("Bob");
   const stamp = Date.now();
   for (const [page, n] of [
@@ -330,8 +359,27 @@ try {
   for (const page of [p, q])
     await page.getByText("Voice connected", { exact: true }).waitFor();
   await q.fill("#matchText", "draft survives");
-  await p.evaluate(() => window.testChannel.close());
-  await p.waitForSelector("#recoverySeconds");
+  for (const page of [p, q])
+    await page.evaluate(() => {
+      window.sawCountdown = false;
+      const observer = new MutationObserver(() => {
+        if (document.querySelector("#recoverySeconds")) {
+          window.sawCountdown = true;
+          observer.disconnect();
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+  await p.evaluate(() => {
+    if (window.testChannel.readyState !== "open")
+      throw Error("Test channel was not open");
+    window.testChannel.close();
+  });
+  for (const page of [p, q])
+    await page.waitForFunction(() => window.sawCountdown, null, {
+      timeout: 35000,
+    });
+  console.log("Both clients entered recovery");
   for (const page of [p, q]) await page.waitForSelector("#matchText");
   if ((await q.inputValue("#matchText")) !== "draft survives")
     throw Error("Draft lost on reconnect");
@@ -388,6 +436,13 @@ try {
       r,
     );
   console.log("Time pool rating passed");
+  await click(q, "Fair play");
+  await click(q, "Run scan");
+  await q.waitForSelector('#fairDetails:has-text("depth 13")');
+  await q.locator("#fairDetails select").selectOption({ label: "Excluded" });
+  await q.waitForSelector('#fairDetails:has-text("Book")');
+  await q.keyboard.press("Escape");
+  console.log("Private fair play scan passed");
   await q.reload();
   await click(q, "Friends");
   await q.waitForSelector('#presence:text("Online")');
