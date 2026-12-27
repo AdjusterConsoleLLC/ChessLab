@@ -1,6 +1,6 @@
 # ChessLab
 
-[Download for Windows x64](https://github.com/AdjusterConsoleLLC/ChessLab/releases/latest)
+[Download for Windows x64](https://github.com/AdjusterConsoleLLC/ChessLab/releases/latest/download/ChessLab-Setup.exe)
 
 Play bots and friends, analyze games with Stockfish, and practice with generated puzzles. Optional local models provide coaching, speech and voice control.
 
@@ -28,7 +28,7 @@ On 1.1.0, open Updates, enter `AdjusterConsoleLLC/ChessLab`, enable automatic do
 
 ### Publishing
 
-Increment the version, run npm run dist and then node tools/sign.cjs on the publisher computer. Keep the private signing key outside the project and back it up securely. Upload latest.yml and its matching installer to the same stable public GitHub release when authorized. A signed feed authenticates updates. It does not provide Windows Authenticode signing.
+Increment the version, run npm run dist and then node tools/sign.cjs on the publisher computer. Keep the private signing key outside the project and back it up securely. After pushing the release commit, run `node tools/release.cjs --publish` from the repository with GitHub CLI authenticated. This uploads the signed metadata, the versioned installer and the identical ChessLab-Setup.exe needed for the permanent download link. Include any extra release asset paths after --publish. For manual publishing, run `node tools/release.cjs` and upload all three files before marking the release as latest. A signed feed authenticates updates. It does not provide Windows Authenticode signing.
 
 ## Building
 
@@ -46,4 +46,5 @@ ChessLab source is provided under GPLv3 or later. See LICENSE and licenses. Depe
 - Merida set from https://github.com/lichess-org/lila/tree/master/public/piece/merida and Cburnett pieces by Colin M.L. Burnett through Chessground. See https://github.com/lichess-org/lila/blob/master/COPYING.md for art attribution.
 - Daily puzzle from Lichess. Game archives from the Chess.com published data API.
 - PeerJS, idb-keyval and Lucide icons. See local license notices.
+
 
