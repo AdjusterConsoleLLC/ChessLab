@@ -10,6 +10,7 @@ export function sharedCoach({
   opponent,
   position,
   marks,
+  practice,
 }) {
   const box = document.createElement("section");
   box.className = "jointCoach";
@@ -93,7 +94,10 @@ export function sharedCoach({
       running = true;
       speak(text, notice, cfg.voice, cfg.speed);
     });
-    if (line?.length) action("Show line", () => marks(fen, line));
+    if (line?.length) {
+      action("Show line", () => marks(fen, line));
+      action("Save drills", () => practice(fen));
+    }
     log.scrollTop = log.scrollHeight;
     if (!cfg.sharedMuted && !cfg.silent) {
       queue.push(text);

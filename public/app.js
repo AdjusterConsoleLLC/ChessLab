@@ -831,9 +831,28 @@ function chooseBot() {
       .join(""),
   );
 }
+function recoveryPanel() {
+  const x = games.find((x) => x.result === "*" && (x.session || x.bot != null));
+  if (!x) return "";
+  return row(
+    "<small>Saved · " +
+      esc(x.opponent || x[color(other(x.me))] || "Bot") +
+      " · " +
+      x.moves.length +
+      " plies</small>" +
+      sp +
+      (x.session
+        ? resumeButton(x)
+        : btn("Resume", () => {
+            friend = false;
+            begin(x);
+          })),
+  );
+}
 function setup() {
   let [n, s, d] = bot();
   return (
+    recoveryPanel() +
     tabs(["Bots", "Friend"], friend ? "Friend" : "Bots", (v) => {
       friend = v === "Friend";
       render();
@@ -1012,6 +1031,7 @@ function position(x, n = x.moves.length) {
 }
 function begin(x = game(start, cfg.line || [])) {
   if (match && x !== match.game) leaveMatch();
+  quitQueue();
   mic.stop();
   clearLiveCoach();
   if (x.report && x.result === "*") x.report = null;
@@ -1058,7 +1078,10 @@ function move(from, to, promotion) {
     return;
   }
   if (!["live", "drill", "study"].includes(state)) return;
-  if (state === "live" && (paused || c.turn() !== g.me)) {
+  if (
+    state === "live" &&
+    (paused || (friend && match?.lost) || c.turn() !== g.me)
+  ) {
     board();
     return;
   }
@@ -1075,7 +1098,13 @@ function move(from, to, promotion) {
       return;
     }
     if (state !== "live") return;
-    if (friend) conn.send({ move: m.san });
+    if (friend)
+      conn.send({
+        move: m.san,
+        ply: g.moves.length,
+        left: g.clock[g.me],
+        round: match?.round,
+      });
     played(m);
   } catch (e) {
     board();
@@ -1086,6 +1115,10 @@ function played(m) {
   g.offered = false;
   sound();
   let s = m.color;
+  if (g.pool) {
+    (g.elapsed ??= []).push(Math.max(0, (Date.now() - match.moveStart) / 1000));
+    match.moveStart = Date.now();
+  }
   if (g.time.includes("day")) g.clock[s] = seconds(g.time);
   else g.clock[s] += Number(g.time.split("+")[1] || 0);
   g.moves.push(m.san);
@@ -1141,6 +1174,7 @@ function finish(reason, winner) {
   token++;
   g.result = winner ? (winner === "w" ? "1-0" : "0-1") : "1/2-1/2";
   g.reason = reason;
+  rateGame(g);
   persist();
   state = "ended";
   ground.cancelPremove();
@@ -1157,10 +1191,26 @@ setInterval(() => {
     dt = (now - lastTick) / 1000;
   lastTick = now;
   if (state !== "live" || paused || !seconds(g.time)) return;
+  if (friend && match?.sync && now - match.lastSeen > 8000) {
+    if (!match.lost) {
+      match.lost = true;
+      notice("Connection interrupted · clocks paused");
+    }
+    return;
+  }
+  if (now - (g.checkpoint || 0) > (g.time.includes("day") ? 60000 : 5000)) {
+    g.checkpoint = now;
+    persist();
+  }
   let s = c.turn();
   g.clock[s] = Math.max(0, g.clock[s] - dt);
   clocks();
   if (!g.clock[s]) {
+    if (match?.sync && friend && s !== g.me) {
+      match.expiry ??= now;
+      if (now - match.expiry < 1800) return;
+    }
+
     let mat = c
       .board()
       .flat()
@@ -1357,7 +1407,7 @@ function livePanel() {
           "equal matchActions",
         ) +
         (match?.shared
-          ? "<div id=matchSlot></div>"
+          ? "<div id=matchSlot></div>" + btn("Player options", () => safety(g))
           : "<small>Both players need ChessLab 1.1.3 or newer for chat, rematches and shared review.</small>")
       : row(
           btn(
@@ -1444,6 +1494,7 @@ function study(x, n = x.moves.length) {
         ply,
         branch,
       }),
+      practice: saveDrills,
       marks: (fen, line) => {
         if (!canReplay() || following())
           return notice("Request control to demonstrate moves.");
@@ -1767,6 +1818,22 @@ function studyPanel() {
   return (
     sharedPanel() +
     rematchPanel() +
+    (g.moves?.length && g.result !== "*" && !branch
+      ? btn(
+          "Save drills from here",
+          () =>
+            saveDrills(
+              c.isGameOver()
+                ? c.history({ verbose: true }).at(-1)?.before
+                : c.fen(),
+            ),
+          "graduation-cap",
+          "tiny",
+        )
+      : "") +
+    (g.opponent
+      ? row(resumeButton(g) + btn("Player options", () => safety(g)))
+      : "") +
     row(
       "<b>" +
         esc(g.reason || opening(g.moves)) +
@@ -2037,6 +2104,7 @@ function stats() {
       ? estimate() + " estimated Elo"
       : "Play or import games to build your rating") +
     "</h2>" +
+    ratingsPanel() +
     record(a) +
     " · " +
     (r.length ? accuracy(r) + "% accuracy" : "Review games for accuracy") +
@@ -2126,8 +2194,12 @@ function library() {
           row(
             btn("Analyze", () => study(x), "chart-spline") +
               (x.bot != null && x.result === "*"
-                ? btn("Resume", () => begin(x))
+                ? btn("Resume", () => {
+                    friend = false;
+                    begin(x);
+                  })
                 : "") +
+              resumeButton(x) +
               (x.report ? "Reviewed" : ""),
           ) +
           "</div>",
@@ -2372,6 +2444,71 @@ const mates = [
   "7k/8/5KQ1/8/8/8/8/8 w - - 0 1",
   "6k1/5ppp/8/8/2B5/8/8/3Q2K1 w - - 0 1",
 ];
+let savingDrills = false;
+async function saveDrills(fen) {
+  if (savingDrills) return notice("Preparing drills…");
+  const game = g,
+    owner = profile;
+  try {
+    if (
+      ![
+        game.start,
+        ...position(game)
+          .history({ verbose: true })
+          .map((m) => m.after),
+        c.fen(),
+        ...c.history({ verbose: true }).map((m) => m.before),
+      ].includes(fen)
+    )
+      return notice("Return to that variation first.");
+    savingDrills = true;
+    notice("Preparing five positions with Stockfish…");
+    generator ||= engine();
+    const list = [fen],
+      cards = [];
+    while (list.length && cards.length < 5) {
+      const f = list.shift(),
+        b = new Chess(f);
+      if (b.isGameOver() || b.moves().length < 2) continue;
+      const choices = await generator(f, 11, 3);
+      if (profile !== owner) return;
+      if (!choices.length) continue;
+      cards.push({ fen: f, san: choices[0].line[0] });
+      for (const choice of choices) {
+        const child = new Chess(f);
+        child.move(choice.line[0]);
+        if (!list.includes(child.fen())) list.push(child.fen());
+      }
+    }
+    cfg.reviewDrills = [
+      ...cards,
+      ...(cfg.reviewDrills || []).filter(
+        (d) => !cards.some((x) => x.fen === d.fen),
+      ),
+    ].slice(0, 100);
+    save();
+    notice(cards.length + " drills saved to Training · Plan");
+  } catch {
+    notice("Unable to build drills for that position.");
+  } finally {
+    savingDrills = false;
+  }
+}
+function savedDrills() {
+  const cards = cfg.reviewDrills;
+  if (!cards?.length) return "";
+  return btn(
+    "Review drills · " + cards.length,
+    () => {
+      const { fen, san } = cards[0];
+      drill("From game review", fen, [san]);
+      lesson.fromReview = true;
+      lesson.feedback = "Find Stockfish’s first choice.";
+      panel();
+    },
+    "graduation-cap",
+  );
+}
 function plan() {
   let a = mistakes(),
     due = a.filter(
@@ -2391,7 +2528,13 @@ function plan() {
     ),
   ].slice(0, 5);
   return (
-    "<h2>Your training plan</h2><p>Focus on " +
+    "<h2>Your training plan</h2><p>Today · " +
+    (cfg.sessions || []).filter(
+      (s) => new Date(s.date).toDateString() === new Date().toDateString(),
+    ).length +
+    "/5 drills · " +
+    a.filter((r) => r.streak >= 2).length +
+    " past mistakes solved twice in a row.</p><p>Focus on " +
     focus +
     ". " +
     (a.length
@@ -2402,6 +2545,7 @@ function plan() {
         " Elo."
       : "Review your games to unlock personalized drills.") +
     "</p>" +
+    savedDrills() +
     "<h3>Endless training</h3>" +
     row(
       "<select id=exercise><option>Adaptive mix</option><option>Tactics</option><option>Calculation</option><option>Mate in one</option><option>Endgame</option><option>Practice position</option></select>" +
@@ -2534,6 +2678,15 @@ function checkDrill(m) {
     if (l.auto && l.moves.length) c.move(l.moves.shift());
     if (l.mate || !l.moves.length) {
       l.done = true;
+      if (l.fromReview) {
+        const card = cfg.reviewDrills.shift();
+        if (l.failed) cfg.reviewDrills.push(card);
+      }
+      cfg.sessions = [
+        ...(cfg.sessions || []),
+        { date: Date.now(), first: !l.failed },
+      ].slice(-365);
+      save();
       state = "done";
       l.feedback = "Solved! " + l.feedback;
       if (l.retryInfo) {
@@ -3000,6 +3153,26 @@ function wire(link) {
         return;
       }
       if (state !== "live" || !friend) return;
+      if (match?.sync) {
+        if (match.lost) {
+          match.lost = false;
+          notice("Connection restored");
+        }
+        match.lastSeen = Date.now();
+        if (d.heartbeat || d.move) {
+          if (
+            d.round !== match.round ||
+            d.ply !== g.moves.length ||
+            c.turn() === g.me
+          )
+            return;
+          const s = c.turn();
+          if (Number.isFinite(d.left) && d.left >= 0)
+            g.clock[s] = Math.min(g.clock[s] + 1, d.left);
+          if (d.heartbeat) return;
+          match.expiry = null;
+        }
+      }
       if (d.claim && claimable()) finish("Draw claimed");
       else if (d.resign) finish("Resignation", g.me);
       else if (d.draw && confirm("Accept draw?")) {
@@ -3019,6 +3192,7 @@ function wire(link) {
     conn = null;
     if (friend && state === "live") {
       g.reason = "Disconnected";
+      persist();
       study(g);
       notice("Peer disconnected");
     } else if (state === "study") {
@@ -3225,7 +3399,15 @@ function updatePeople(id, name, users) {
     social?.destroy();
     social = null;
     challenge = null;
-    if (handle) online();
+    unwatchBlocks?.();
+    blocked = [];
+    if (handle) {
+      unwatchBlocks = cloud.blocks((list) => {
+        blocked = list;
+        renderPeople();
+      });
+      online();
+    }
     if (dialog.open && $("#socialMsg")) friends();
   }
   renderPeople();
@@ -3258,11 +3440,17 @@ function online() {
   });
   social.on("connection", (link) => {
     link.once("data", (d) => {
-      const contact = people.find(
-        (x) => activeFriend(x) && x.peer === link.peer,
-      );
+      const contact = d?.public
+        ? pool.find(
+            (x) => eligible(x) && x.peer === link.peer && x.clock === d.time,
+          )
+        : people.find((x) => activeFriend(x) && x.peer === link.peer);
+      const restore =
+        d?.resume && contact ? restoreGame(d, contact.name) : null;
       if (
         !contact ||
+        blocked.includes(contact.name) ||
+        (d?.resume && !restore) ||
         d?.kind !== "challenge" ||
         !["w", "b"].includes(d.side) ||
         typeof d.time !== "string" ||
@@ -3277,7 +3465,9 @@ function online() {
         challenge ||
         !confirm(
           contact.name +
-            " challenges you · " +
+            (restore
+              ? " wants to resume at ply " + restore.moves.length + " · "
+              : " challenges you · ") +
             d.time +
             " · You play " +
             color(d.side) +
@@ -3285,7 +3475,15 @@ function online() {
         )
       )
         return link.send({ kind: "declined" });
-      link.send({ kind: "accepted", withCoach: true, shared: true });
+      const session = restore?.session || uid();
+      link.send({
+        kind: "accepted",
+        withCoach: true,
+        shared: true,
+        sync: true,
+        session,
+        rating: rating(d.time),
+      });
       matchFriend(
         link,
         contact.name,
@@ -3293,19 +3491,37 @@ function online() {
         d.time,
         d.shared === true,
         d.withCoach === true,
+        { ...d, session },
+        restore,
       );
     });
   });
 }
-function matchFriend(link, name, side, t, shared, withCoach) {
+function matchFriend(link, name, side, t, shared, withCoach, info, restore) {
+  quitQueue();
   close();
   navigate("Play");
   friend = true;
   host = true;
   conn = null;
   wire(link);
-  match = { name, time: t, round: 0, shared, withCoach };
-  newRound(side);
+  match = {
+    name,
+    time: t,
+    round: 0,
+    shared,
+    withCoach,
+    sync:
+      info.sync === true &&
+      typeof info.session === "string" &&
+      info.session.length <= 128,
+    session: info.session,
+    opp:
+      Number.isInteger(info.rating) && info.rating >= 100 && info.rating <= 4000
+        ? info.rating
+        : 1200,
+  };
+  newRound(side, restore);
 }
 let match = null;
 function closeChat() {
@@ -3556,7 +3772,10 @@ function receiveRematch(d) {
     notice(match.name + " wants a rematch");
   }
 }
-function newRound(side) {
+function newRound(side, restore) {
+  match.lost = false;
+  match.moveStart = match.lastSeen = Date.now();
+  match.expiry = null;
   match.coach?.close();
   match.coach = null;
   const { name, time: t } = match;
@@ -3567,29 +3786,68 @@ function newRound(side) {
   match.sent = match.received = false;
   match.inControl = side === "w";
   match.asked = match.requested = false;
-  if (match.shared) match.chat ??= matchChat(social, conn, name, match.round);
+  if (
+    match.shared &&
+    cfg.chatPolicy !== "Off" &&
+    (cfg.chatPolicy !== "Friends only" ||
+      people.some((p) => p.name === name && p.relation === "friend")) &&
+    !blocked.includes(name)
+  )
+    match.chat ??= matchChat(social, conn, name, match.round);
+  if (restore) {
+    match.game = restore;
+    restore.reason = "";
+    begin(restore);
+    return;
+  }
+  if (match.game?.ratingAfter)
+    match.opp = Math.min(
+      4000,
+      Math.max(
+        100,
+        match.opp + match.game.ratingBefore - match.game.ratingAfter,
+      ),
+    );
   const x = (match.game = game(start, [], side));
+  Object.assign(x, {
+    player: handle,
+    opponent: name,
+    pool: poolName(t),
+    ratingBefore: rating(t),
+    opponentRating: match.opp,
+    session: match.sync
+      ? match.round === 1
+        ? match.session
+        : match.session + "-" + match.round
+      : null,
+  });
   x[color(other(side))] = name;
   x.time = t;
   x.clock = { w: seconds(t), b: seconds(t) };
   begin(x);
 }
-function inviteFriend(x) {
+function inviteFriend(x, restore) {
   if (
     !social?.open ||
     challenge ||
     state === "live" ||
-    !activeFriend(x) ||
+    blocked.includes(x.name) ||
+    (x.public ? !eligible(x) : !activeFriend(x)) ||
     x.busy
   )
     return socialMessage("Both players must be online and free.");
   const link = (challenge = social.connect(x.peer, { reliable: true })),
-    side = cfg.side === "r" ? pickOne(["w", "b"]) : cfg.side,
-    t = time();
+    side = restore?.me || (cfg.side === "r" ? pickOne(["w", "b"]) : cfg.side),
+    t = restore?.time || time();
   socialMessage("Waiting for " + x.name);
   link.on("open", () =>
     link.send({
       kind: "challenge",
+      sync: true,
+      rating: rating(t),
+      public: !!x.public,
+      resume: restore?.session,
+      moves: restore?.moves,
       withCoach: true,
       shared: true,
       side: other(side),
@@ -3602,7 +3860,10 @@ function inviteFriend(x) {
     if (
       d?.kind === "accepted" &&
       state !== "live" &&
-      people.some((y) => y.id === x.id && y.peer === x.peer)
+      (x.public
+        ? eligible(x)
+        : people.some((y) => y.id === x.id && y.peer === x.peer)) &&
+      (!restore || d.session === restore.session)
     )
       matchFriend(
         link,
@@ -3611,6 +3872,8 @@ function inviteFriend(x) {
         t,
         d.shared === true,
         d.withCoach === true,
+        d,
+        restore,
       );
     else {
       socialMessage("Challenge declined");
@@ -3630,14 +3893,23 @@ function renderPeople() {
   if (!box || !dialog.open) return;
   $("#presence").textContent = social?.open ? "Online" : "Connecting…";
   const key = JSON.stringify(
-    people.map((x) => [x.name, x.relation, x.peer, !!activeFriend(x), x.busy]),
+    people.map((x) => [
+      blocked.includes(x.name),
+      x.name,
+      x.relation,
+      x.peer,
+      !!activeFriend(x),
+      x.busy,
+    ]),
   );
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   box.innerHTML =
     ["received", "sent", "friend"]
       .map((kind, i) => {
-        const list = people.filter((x) => x.relation === kind);
+        const list = people.filter(
+          (x) => x.relation === kind && !blocked.includes(x.name),
+        );
         if (!list.length) return "";
         return (
           "<h3>" +
@@ -3670,6 +3942,10 @@ function renderPeople() {
                               "swords",
                               "primary",
                             )) +
+                  btn(
+                    "Block",
+                    attempt(() => blockPlayer(x.name)),
+                  ) +
                   btn(
                     ["Decline", "Cancel", "Remove"][i],
                     attempt(() => {
@@ -3753,6 +4029,10 @@ function friends() {
   modal(
     "Friends · " + esc(handle),
     row("<small id=presence></small>" + sp + logout) +
+      row(
+        btn("Public matchmaking", lobby, "swords") +
+          btn("Communication", privacy),
+      ) +
       row(
         field("findUser", "", "Exact username") +
           btn(
@@ -4019,6 +4299,350 @@ function lessonTools(l) {
     )
   );
 }
+
+let blocked = [],
+  unwatchBlocks,
+  queueStop,
+  pool = [],
+  queueTimer,
+  queueClock;
+const poolName = (t) => {
+  const n = seconds(t) + 40 * Number(t.split("+")[1] || 0);
+  return !n
+    ? "Unlimited"
+    : t.includes("day")
+      ? "Daily"
+      : n < 180
+        ? "Bullet"
+        : n < 600
+          ? "Blitz"
+          : n < 1800
+            ? "Rapid"
+            : "Classical";
+};
+function rating(t) {
+  return (
+    games
+      .filter(
+        (x) => x.pool === poolName(t) && x.ratingAfter && x.player === handle,
+      )
+      .sort((a, b) => b.finished - a.finished)[0]?.ratingAfter || 1200
+  );
+}
+function rateGame(x) {
+  if (!x.pool || x.ratingAfter || x.moves.length < 2) return;
+  const expected = 1 / (1 + 10 ** ((x.opponentRating - x.ratingBefore) / 400));
+  x.finished = Date.now();
+  x.ratingAfter = Math.max(
+    100,
+    Math.min(
+      4000,
+      Math.round(x.ratingBefore + 32 * ((1 + outcome(x)) / 2 - expected)),
+    ),
+  );
+}
+function ratingsPanel() {
+  const recent = (cfg.sessions || []).slice(-20);
+  return (
+    '<div class="card stack"><h3>Local PvP ratings</h3><small>Peer-reported opponents · provisional from 1200 · games with at least two plies</small>' +
+    ["1 + 0", "3 + 0", "10 + 0", "30 + 0", "1 day", "Unlimited"]
+      .map((t) => row(poolName(t) + sp + rating(t)))
+      .join("") +
+    "<small>Training · " +
+    recent.filter((x) => x.first).length +
+    " first tries solved in " +
+    recent.length +
+    " recent drills</small></div>"
+  );
+}
+function quitQueue() {
+  if (!queueStop) return;
+  queueStop();
+  queueStop = null;
+  clearInterval(queueTimer);
+  pool = [];
+  cloud.queue(null).catch(() => {});
+}
+function postCard() {
+  if (!queueStop || state === "live" || !dialog.open || !$("#queueList"))
+    return quitQueue();
+  cloud
+    .queue({
+      peer: social.id,
+      rating: rating(queueClock),
+      clock: queueClock,
+      gap: cfg.range || 200,
+    })
+    .catch((e) => {
+      quitQueue();
+      socialMessage(e.message);
+    });
+}
+function lobby() {
+  if (!social?.open || state === "live")
+    return notice("Connect and finish your game first.");
+  quitQueue();
+  queueClock = time();
+  modal(
+    "Public matchmaking",
+    "<p>" +
+      esc(queueClock) +
+      " · " +
+      poolName(queueClock) +
+      " · " +
+      rating(queueClock) +
+      " local rating</p><small>Join to share your username, range, rating, time control and connection ID with signed-in players. Both players must accept a direct peer connection. Closing this window leaves the pool. Stale listings expire from view after 75 seconds.</small>" +
+      block(
+        "Rating range ±",
+        select([100, 200, 400, 4000], cfg.range || 200, (v) => {
+          cfg.range = Number(v);
+          save();
+          if (queueStop) postCard();
+        }),
+      ) +
+      row(
+        btn(
+          "Join pool",
+          () => {
+            if (queueStop) return;
+            queueStop = cloud.lobby((list) => {
+              pool = list.filter(
+                (x) =>
+                  x.name !== handle &&
+                  x.clock === queueClock &&
+                  !blocked.includes(x.name) &&
+                  Math.abs(x.rating - rating(queueClock)) <=
+                    Math.min(x.gap, cfg.range || 200),
+              );
+              drawQueue();
+            });
+            queueTimer = setInterval(postCard, 30000);
+            postCard();
+          },
+          "swords",
+          "primary",
+        ) +
+          btn("Leave", () => {
+            quitQueue();
+            friends();
+          }),
+      ) +
+      '<small id=socialMsg></small><div class="stack scroll" id=queueList></div>',
+  );
+}
+function eligible(x) {
+  return (
+    !!queueStop &&
+    x.seen?.toMillis() > Date.now() - 75000 &&
+    !blocked.includes(x.name)
+  );
+}
+function drawQueue() {
+  const el = $("#queueList");
+  if (!el || !queueStop) return;
+  const rows = pool.filter(eligible);
+  const key = JSON.stringify(rows.map((x) => [x.name, x.rating, x.peer]));
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.innerHTML =
+    rows
+      .map((x) =>
+        row(
+          esc(x.name) +
+            " · " +
+            x.rating +
+            sp +
+            btn("Challenge", () => inviteFriend({ ...x, public: true })) +
+            (() => {
+              const game = games.find(
+                (g) =>
+                  g.session &&
+                  g.result === "*" &&
+                  g.opponent === x.name &&
+                  g.player === handle &&
+                  g.time === queueClock,
+              );
+              return game
+                ? btn("Rejoin", () =>
+                    inviteFriend({ ...x, public: true }, game),
+                  )
+                : "";
+            })(),
+        ),
+      )
+      .join("") || "<p>Waiting for a compatible player…</p>";
+}
+dialog.addEventListener("close", () => {
+  if (!dialog.open || !$("#queueList")) quitQueue();
+});
+function privacy() {
+  modal(
+    "Communication",
+    block(
+      "Match chat and calls",
+      select(
+        ["Everyone", "Friends only", "Off"],
+        cfg.chatPolicy || "Everyone",
+        (v) => {
+          cfg.chatPolicy = v;
+          save();
+        },
+      ),
+    ) +
+      "<small>Applies to new matches. Voice calls always require joining. Blocking removes the friendship and prevents new requests.</small>" +
+      blocked
+        .map((n) =>
+          row(
+            esc(n) +
+              sp +
+              btn(
+                "Unblock",
+                attempt(async () => {
+                  await cloud.block(n, false);
+                  friends();
+                }),
+              ),
+          ),
+        )
+        .join("") +
+      btn("Back", friends),
+  );
+}
+async function blockPlayer(n) {
+  if (!confirm("Block " + n + " and remove their friendship or request?"))
+    return;
+  await cloud.block(n, true);
+  const contact = people.find((x) => x.name === n);
+  if (contact) await cloud.remove(contact.id);
+  if (match?.name === n) {
+    closeChat();
+    match.shared = false;
+    match.withCoach = false;
+    match.coach = null;
+    panel();
+  }
+  close();
+  notice("Blocked " + n);
+}
+function fairSummary(x) {
+  if (!x.report)
+    return "<p>Run game review to compare opponent moves with the engine.</p>";
+  const rows = x.report
+    .map((r, i) => ({ ...r, i }))
+    .filter((r) => r.side !== x.me);
+  const hits = rows.filter((r) => r.best === x.moves[r.i]);
+  const times = rows.map((r) => x.elapsed?.[r.i]).filter(Number.isFinite);
+  const avgTime = times.reduce((a, b) => a + b, 0) / Math.max(1, times.length);
+  const variation = Math.sqrt(
+    times.reduce((a, b) => a + (b - avgTime) ** 2, 0) /
+      Math.max(1, times.length),
+  );
+  return (
+    "<p>Opponent · " +
+    hits.length +
+    "/" +
+    rows.length +
+    " engine first choices" +
+    (times.length
+      ? " · " +
+        avgTime.toFixed(1) +
+        " s per move, standard deviation " +
+        variation.toFixed(1) +
+        " s"
+      : "") +
+    "</p><small>" +
+    (rows.length >= 15 && hits.length >= rows.length * 0.9
+      ? "High engine agreement. "
+      : "") +
+    (times.length >= 15 && avgTime > 2 && variation < 0.6
+      ? "Very uniform timing. "
+      : "") +
+    "Forced lines, openings and connection delays affect these signals. They cannot establish cheating.</small>"
+  );
+}
+function safety(x) {
+  const n = x.opponent;
+  modal(
+    "Player options · " + esc(n),
+    (x.result === "*" ? "" : fairSummary(x)) +
+      (match?.chat
+        ? btn("Disconnect chat and voice", () => {
+            match.chat.close();
+            match.chat = null;
+            close();
+            panel();
+          })
+        : "") +
+      (handle && handle === x.player
+        ? btn(
+            "Block player",
+            attempt(() => blockPlayer(n)),
+          ) +
+          "<p>Send the publisher both usernames, time of report and category only. No automatic penalties.</p>" +
+          row(
+            ["Conduct", "Fair play", "Stalling"]
+              .map((reason) =>
+                btn(
+                  reason,
+                  attempt(async () => {
+                    if (confirm("Send " + reason + " report?")) {
+                      await cloud.report(n, reason);
+                      close();
+                      notice("Report submitted");
+                    }
+                  }),
+                ),
+              )
+              .join(""),
+          )
+        : ""),
+  );
+}
+function resumeGame(x) {
+  if (state === "live") return notice("Finish the current game first.");
+  const contact = people.find((y) => y.name === x.opponent && activeFriend(y));
+  if (!contact || handle !== x.player)
+    return notice(
+      "Sign in as " +
+        x.player +
+        ". Connect as friends or both join the same public pool and choose Rejoin there.",
+    );
+  inviteFriend(contact, x);
+}
+function restoreGame(d, name) {
+  const x = games.find(
+    (y) =>
+      y.session === d.resume &&
+      y.opponent === name &&
+      y.player === handle &&
+      y.result === "*",
+  );
+  return x &&
+    x.me === d.side &&
+    x.time === d.time &&
+    JSON.stringify(x.moves) === JSON.stringify(d.moves)
+    ? x
+    : null;
+}
+function resumeButton(x) {
+  return x.session && x.result === "*"
+    ? btn("Rejoin", () => resumeGame(x), "rotate-ccw")
+    : "";
+}
+setInterval(() => {
+  drawQueue();
+  if (!match?.sync || state !== "live" || !friend || !conn?.open) return;
+  if (Date.now() - match.lastSeen > 18000) {
+    conn.close();
+    return;
+  }
+  conn.send({
+    heartbeat: true,
+    ply: g.moves.length,
+    left: g.clock[g.me],
+    round: match.round,
+  });
+}, 3000);
 
 save();
 render();

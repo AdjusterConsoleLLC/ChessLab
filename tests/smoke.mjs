@@ -171,6 +171,9 @@ try {
   await p.waitForTimeout(2200);
   if (speech.some((n) => n === 0)) throw Error("No audio request");
   console.log("Shared coach both players passed", speech);
+  await click(q, "Save drills");
+  await q.waitForSelector('#toast:text("5 drills saved")', { timeout: 30000 });
+  console.log("Shared drill pack passed");
   const rb = await p.locator("cg-board").boundingBox();
   await p.mouse.move(rb.x + (rb.width * 1.5) / 8, rb.y + (rb.height * 7.5) / 8);
   await p.mouse.down({ button: "right" });
@@ -275,6 +278,67 @@ try {
   await click(q, "Friends");
   await q.waitForSelector('#presence:text("Online")');
   console.log("move, login and persistence passed");
+  await click(p, "Friends");
+  for (const page of [p, q]) {
+    await page.waitForSelector('#presence:text("Online")');
+    await click(page, "Public matchmaking");
+    await click(page, "Join pool");
+  }
+  for (const page of [p, q])
+    await page.locator("#queueList button").first().waitFor();
+  await click(p, "Challenge");
+  for (const page of [p, q]) await page.waitForSelector("#matchText");
+  console.log("Public matchmaking passed");
+  for (const [page, file, rank1, rank2] of [
+    [p, 4.5, 6.5, 4.5],
+    [q, 3.5, 6.5, 4.5],
+  ]) {
+    const box = await page.locator("cg-board").boundingBox();
+    for (const y of [rank1, rank2])
+      await page.mouse.click(
+        box.x + (box.width * file) / 8,
+        box.y + (box.height * y) / 8,
+      );
+    const count = page === p ? 1 : 2;
+    await (page === p ? q : p).waitForFunction(
+      (n) =>
+        window.desktop
+          .games()
+          .some((x) => x.result === "*" && x.session && x.moves.length === n),
+      count,
+    );
+    await page.waitForTimeout(400);
+  }
+
+  await click(p, "Player options");
+  await click(p, "Disconnect chat and voice");
+  await p.waitForSelector("#matchText", { state: "detached" });
+  await p.reload();
+  await q.getByRole("button", { name: "Rejoin" }).first().waitFor();
+  await click(p, "Friends");
+  await p.waitForSelector('#presence:text("Online")');
+  await p.waitForTimeout(3200);
+  await click(q, "Rejoin");
+  for (const page of [p, q]) await page.waitForSelector("#matchText");
+  console.log("Recovered game passed");
+  for (const page of [p, q])
+    await page.waitForFunction(() =>
+      window.desktop
+        .games()
+        .some((x) => x.result === "*" && x.moves.join(" ") === "e4 e5"),
+    );
+
+  await click(p, "Resign");
+  await q.waitForSelector(".sharedReview");
+  for (const [page, r] of [
+    [p, 1184],
+    [q, 1216],
+  ])
+    await page.waitForFunction(
+      (n) => window.desktop.games().some((x) => x.ratingAfter === n),
+      r,
+    );
+  console.log("Time pool rating passed");
   if (process.env.TEST_MODEL) {
     await click(q, "Components");
     await q.selectOption("#tier", "light");

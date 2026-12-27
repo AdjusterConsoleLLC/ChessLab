@@ -1,3 +1,6 @@
+// Private accounts own unique names. Invitations and presence are friend-scoped.
+// Optional queue cards are visible to signed-in users. Blocks are private
+// per-owner documents. Player reports are create-only for clients.
 rules_version = '2';
 service cloud.firestore {
  match /databases/{database}/documents {
@@ -15,10 +18,30 @@ service cloud.firestore {
    allow create: if signed() && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid==request.auth.uid &&
     getAfter(/databases/$(database)/documents/cl_accounts/$(request.auth.uid)).data.name==name;
   }
+  match /cl_blocks/{owner}/users/{target} {
+   allow read,delete: if signed() && mine()==owner;
+   allow create,update: if signed() && mine()==owner && target.matches('^[a-z][a-z0-9_]{2,23}$') && target!=owner && request.resource.data.keys().hasOnly(['blocked']) && request.resource.data.blocked==true;
+  }
+  match /cl_reports/{rid} {
+   allow create: if signed() && request.resource.data.keys().hasOnly(['by','player','reason','seen']) &&
+     request.resource.data.by==mine() && request.resource.data.player.matches('^[a-z][a-z0-9_]{2,23}$') &&
+     request.resource.data.player!=mine() && exists(/databases/$(database)/documents/cl_names/$(request.resource.data.player)) &&
+     request.resource.data.reason in ['Conduct','Fair play','Stalling'] && request.resource.data.seen==request.time;
+  }
+  match /cl_queue/{name} {
+    allow get: if signed();
+    allow list: if signed() && request.query.limit<=60;
+    allow delete: if signed() && mine()==name;
+    allow create,update: if signed() && mine()==name && request.resource.data.keys().hasOnly(['peer','rating','gap','clock','seen']) &&
+      request.resource.data.seen==request.time && request.resource.data.peer.matches('^chesslab-[a-f0-9-]{36}$') &&
+      request.resource.data.rating is int && request.resource.data.rating>=100 && request.resource.data.rating<=4000 &&
+      request.resource.data.gap in [100,200,400,4000] && request.resource.data.clock is string && request.resource.data.clock.size()<=24;
+  }
   match /cl_links/{id} {
    function participant(){return signed() && (resource.data.sender==mine() || resource.data.recipient==mine());}
    allow read,delete: if participant();
    allow create: if signed() && request.resource.data.keys().hasOnly(['sender','recipient','accepted']) &&
+    !exists(/databases/$(database)/documents/cl_blocks/$(request.resource.data.recipient)/users/$(mine())) &&
     request.resource.data.sender==mine() && request.resource.data.recipient!=mine() && request.resource.data.accepted==false &&
     request.resource.data.recipient.matches('^[a-z][a-z0-9_]{2,23}$') &&
     exists(/databases/$(database)/documents/cl_names/$(request.resource.data.recipient)) &&

@@ -11,6 +11,9 @@ import {
   onAuthStateChanged,
 } from "firebase/auth";
 import {
+  addDoc,
+  orderBy,
+  limit,
   getFirestore,
   connectFirestoreEmulator,
   doc,
@@ -150,6 +153,33 @@ export function connect(config, local, notify, error) {
     return n;
   };
   return {
+    blocks: (fn) =>
+      onSnapshot(
+        collection(db, "cl_blocks", me, "users"),
+        (s) => fn(s.docs.map((d) => d.id)),
+        error,
+      ),
+    block: (n, on) => {
+      const d = doc(db, "cl_blocks", me, "users", n);
+      return on ? setDoc(d, { blocked: true }) : deleteDoc(d);
+    },
+    report: (player, reason) =>
+      addDoc(collection(db, "cl_reports"), {
+        by: me,
+        player,
+        reason,
+        seen: serverTimestamp(),
+      }),
+    queue: (card) =>
+      card
+        ? setDoc(ref("queue", me), { ...card, seen: serverTimestamp() })
+        : deleteDoc(ref("queue", me)),
+    lobby: (fn) =>
+      onSnapshot(
+        query(collection(db, "cl_queue"), orderBy("seen", "desc"), limit(60)),
+        (s) => fn(s.docs.map((d) => ({ ...d.data(), name: d.id }))),
+        error,
+      ),
     async google() {
       const request = (path, data) =>
         fetch("/api/google/" + path, {

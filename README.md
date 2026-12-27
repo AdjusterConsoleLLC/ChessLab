@@ -58,3 +58,13 @@ ChessLab source is provided under GPLv3 or later. See LICENSE and licenses. Depe
 - PeerJS, idb-keyval and Lucide icons. See local license notices.
 
 
+
+## Multiplayer and training in 1.2
+
+Open Friends and select Public matchmaking to opt in using the Play clock. Choose a rating range and join. Up to 60 recently active cards are checked for matching time and mutual range. Challenges require consent. Peer connections may expose network addresses. Cards show the username, clock, rating, range, connection identifier and timestamp to signed-in users. Leaving requests deletion. Abrupt exits may leave stale records in Firebase.
+
+Communication settings affect match chat and calls. Voice requires joining. Shared coach audio has its own mute button. Use Player options to disconnect chat, block someone or submit a category report with both usernames and timestamp. Reports are private to the project administrators. No automatic sanctions. Engine agreement and move timing are descriptive signals only.
+
+ChessLab keeps separate local provisional ratings for six time pools, starting at 1200 with K=32. Games need at least two plies. Opponent ratings come from peers. These are informal estimates. Clock checks run every three seconds, pause after eight seconds without contact and close a stalled link after eighteen seconds. Use Rejoin for matching saved move histories with an online friend or from the same public pool. Both must agree. Voice must be rejoined.
+
+Use Save drills on a shared answer or Save drills from here during review. Training → Plan stores up to 100 practice positions locally, rotates missed drills and tracks daily completions. Short endgames may yield fewer than five positions.
