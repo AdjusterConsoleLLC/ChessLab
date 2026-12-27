@@ -1,4 +1,4 @@
-module.exports = (components, secret) => {
+module.exports = (components, secret, openBrowser) => {
   const app = require("express")(),
     port = 4782;
   const local = "http://127.0.0.1:11434/api/";
@@ -54,6 +54,7 @@ module.exports = (components, secret) => {
   app.use("/api", (req, res, next) =>
     req.headers["x-chesslab-session"] === secret ? next() : res.sendStatus(403),
   );
+  require("./google.cjs")(app, openBrowser);
   app.get("/api/components", (req, res) => res.json(components.status()));
   app.post("/api/components", (req, res) => {
     components.install(req.body.items);

@@ -44,7 +44,7 @@ else {
         minWidth: 780,
         minHeight: 550,
         backgroundColor: "#1b1c1e",
-        icon: path.join(__dirname, "build", "icon.png"),
+        icon: path.join(__dirname, "build", "icon.ico"),
         webPreferences: {
           preload: path.join(__dirname, "preload.cjs"),
           contextIsolation: true,
@@ -78,7 +78,9 @@ else {
         path.join(root, "components"),
         app.isPackaged ? process.resourcesPath : __dirname,
       );
-      server = require("./server.cjs")(components, secret);
+      server = require("./server.cjs")(components, secret, (url) =>
+        require("electron").shell.openExternal(url),
+      );
       await new Promise((resolve, reject) => {
         server.once("listening", resolve);
         server.once("error", reject);

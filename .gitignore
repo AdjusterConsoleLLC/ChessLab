@@ -9,3 +9,4 @@ build/*
 *.log
 .firebase/
 public/player.json
+!build/setup.ico

@@ -1,6 +1,8 @@
 import { initializeApp } from "firebase/app";
 import {
   initializeAuth,
+  GoogleAuthProvider,
+  signInWithCredential,
   connectAuthEmulator,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
@@ -148,6 +150,28 @@ export function connect(config, local, notify, error) {
     return n;
   };
   return {
+    async google() {
+      const request = (path, data) =>
+        fetch("/api/google/" + path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        });
+      const r = await request("start", {});
+      if (!r.ok) throw Error("Could not open the browser.");
+      const { id } = await r.json();
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const check = await request("result", { id });
+        if (check.status === 202) continue;
+        if (!check.ok) throw Error("Google sign-in expired. Please retry.");
+        const { idToken } = await check.json();
+        return signInWithCredential(
+          auth,
+          GoogleAuthProvider.credential(idToken),
+        );
+      }
+    },
     login: (email, pw, signup) =>
       (signup ? createUserWithEmailAndPassword : signInWithEmailAndPassword)(
         auth,

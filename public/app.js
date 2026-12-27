@@ -3267,7 +3267,16 @@ function friends() {
   if (!account)
     return modal(
       "Friends",
-      '<p>Use email for private sign-in. Other players see only your username.</p><input id=email type=email placeholder="Email"><input id=password type=password placeholder="Password">' +
+      btn(
+        "Continue with Google",
+        attempt(async () => {
+          socialMessage("Finish signing in with your browser.");
+          await cloud.google();
+        }),
+        "external-link",
+        "primary",
+      ) +
+        '<p>Or sign in with email. Friends see only your username.</p><input id=email type=email placeholder="Email"><input id=password type=password placeholder="Password">' +
         row(
           [false, true]
             .map((create) =>

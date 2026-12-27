@@ -1,7 +1,7 @@
 {
   "name": "chesslab-release",
   "productName": "ChessLab Release",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "ChessLab desktop chess, practice and coaching",
   "author": "ChessLab",
   "license": "GPL-3.0-or-later",
@@ -10,7 +10,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis --x64 --publish never",
-    "social": "esbuild tools/social.js --outfile=public/social.js --bundle --format=esm --minify"
+    "social": "esbuild tools/social.js --outfile=public/social.js --bundle --format=esm --minify && esbuild tools/google.js --outfile=public/google.js --bundle --format=esm --minify"
   },
   "build": {
     "appId": "org.chesslab.release",
@@ -24,7 +24,8 @@
       "LICENSE",
       "build/icon.png",
       "components.json",
-      "publisher.json"
+      "publisher.json",
+      "build/icon.ico"
     ],
     "extraResources": [
       "speech.py",
@@ -34,7 +35,7 @@
     "win": {
       "icon": "build/icon.ico",
       "target": "nsis",
-      "signAndEditExecutable": false
+      "signExecutable": false
     },
     "nsis": {
       "oneClick": false,
@@ -43,7 +44,8 @@
       "allowToChangeInstallationDirectory": true,
       "shortcutName": "ChessLab Release",
       "runAfterFinish": true,
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build/setup.ico"
     },
     "electronDist": "node_modules/electron/dist"
   },

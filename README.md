@@ -4,7 +4,7 @@
 
 Play bots and friends, analyze games with Stockfish, and practice with generated puzzles. Optional local models provide coaching, speech and voice control.
 
-Run the ChessLab Intelligent Setup executable from the latest release on Windows x64. This unsigned build may trigger a publisher warning. Use its default installation folder and ChessLab Release shortcut. No separate server startup is necessary.
+Look for the dark installer icon with the download arrow. The installed app uses the green knight icon. Run the ChessLab Intelligent Setup executable from the latest release on Windows x64. This unsigned build may trigger a publisher warning. Use its default installation folder and ChessLab Release shortcut. No separate server startup is necessary.
 
 ## Getting started
 
@@ -18,7 +18,7 @@ Under Training → Plan choose an exercise and click Generate. Adaptive mix uses
 
 ## Friends
 
-Open Friends and use your email and password to register or sign in privately. Claim a unique public username once. Names are lowercase, 3–24 characters and start with a letter. Use Search with an exact username, then Send request. Requests wait for the recipient to accept or decline. Sign out before sharing a computer. Your login session is encrypted with Windows user credentials. People with access to the same Windows session can switch local profiles.
+Open Friends and choose Continue with Google to sign in through your default browser, or use your email and password. Return to ChessLab after Google sign-in. Claim a unique public username once. Names are lowercase, 3–24 characters and start with a letter. Use Search with an exact username, then Send request. Requests wait for the recipient to accept or decline. Sign out before sharing a computer. Your login session is encrypted with Windows user credentials. People with access to the same Windows session can switch local profiles.
 
 Firebase stores account information, usernames, friendships, requests and temporary connection status. Game records, analysis and training stay local. Both players must run this release or newer and be online for challenges. Choose color and clock in Play → Friend, then choose Challenge. PeerJS uses public signaling and WebRTC. Direct connections may reveal network addresses to other players and some networks block them. Abrupt disconnects can take up to two minutes to appear offline. The free project has usage quotas.
 
