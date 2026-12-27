@@ -10,14 +10,19 @@ const fs = require("node:fs"),
   path = require("node:path"),
   os = require("node:os");
 const { randomUUID } = require("node:crypto");
-const test = app.commandLine.hasSwitch("chesslab-test") ? randomUUID() : null;
+const sandboxId = process.env.CHESSLAB_QA_PROFILE;
+const test = app.commandLine.hasSwitch("chesslab-test")
+  ? /^[a-f0-9-]{36}$/.test(sandboxId)
+    ? sandboxId
+    : randomUUID()
+  : null;
 const root = test
   ? path.join(os.tmpdir(), "ChessLab-QA-" + test)
   : path.join(app.getPath("appData"), "ChessLab Release");
 fs.mkdirSync(root, { recursive: true });
 app.setPath("userData", root);
 app.setAppUserModelId("org.chesslab.release");
-let windowRef, server, db, components;
+let windowRef, server, db, components, snapshots;
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => {
@@ -30,6 +35,8 @@ else {
   app.on("before-quit", () => {
     components?.stop();
     server?.close();
+    snapshots?.close();
+    snapshots = null;
     db?.close();
     db = null;
   });
@@ -68,9 +75,9 @@ else {
       const get = (k) => db.prepare("SELECT v FROM kv WHERE k=?").get(k)?.v;
       const set = (k, v) =>
         db.prepare("INSERT OR REPLACE INTO kv VALUES(?,?)").run(k, v);
+      snapshots = require("./snapshots.cjs")(root, db, version);
       if (get("version") && get("version") !== version) {
-        const out = path.join(root, "before-update-" + Date.now() + ".sqlite");
-        db.prepare("VACUUM INTO ?").run(out);
+        snapshots.upgrade();
       }
       set("version", version);
       const secret = randomUUID();
@@ -128,6 +135,9 @@ else {
           set(k, v);
         return true;
       });
+      sync("snapshots", (action, id) =>
+        snapshots.run(get("profile") || "Player", action, id),
+      );
       sync("games", () =>
         db
           .prepare("SELECT data FROM games")

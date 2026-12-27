@@ -1,3 +1,4 @@
+import { verified } from "./evidence.js";
 import { Chess } from "./chess.js";
 export const book = new Map(),
   lines = [];
@@ -91,7 +92,9 @@ export function idea(fen, san) {
   return s[0].toUpperCase() + s.slice(1) + ".";
 }
 export function engine() {
-  let w = new Worker("stockfish-19-lite-single.js"),
+  let stopped = false,
+    cancel,
+    w = new Worker("stockfish-19-lite-single.js"),
     queue = Promise.resolve();
   w.postMessage("uci");
   const search = (fen, depth = 12, count = 3) =>
@@ -99,6 +102,18 @@ export function engine() {
       () =>
         new Promise((resolve) => {
           let list = [];
+          if (stopped) return resolve([]);
+          const reset = () => {
+            clearTimeout(timeout);
+            w.terminate();
+            if (!stopped) {
+              w = new Worker("stockfish-19-lite-single.js");
+              w.postMessage("uci");
+            }
+            resolve([]);
+          };
+          const timeout = setTimeout(reset, 90000);
+          w.onerror = cancel = reset;
           w.onmessage = ({ data }) => {
             let hit = data.match(
               /multipv (\d+) score (cp|mate) (-?\d+).* pv (.+)/,
@@ -112,12 +127,8 @@ export function engine() {
               };
             }
             if (data.startsWith("bestmove")) {
-              resolve(
-                list.filter(Boolean).map((x) => {
-                  let c = new Chess(fen);
-                  return { ...x, line: x.pv.map((m) => c.move(m).san) };
-                }),
-              );
+              clearTimeout(timeout);
+              resolve(verified(fen, list.filter(Boolean)));
             }
           };
           for (let cmd of [
@@ -128,7 +139,11 @@ export function engine() {
             w.postMessage(cmd);
         }),
     ));
-  search.terminate = () => w.terminate();
+  search.terminate = () => {
+    stopped = true;
+    if (cancel) cancel();
+    else w.terminate();
+  };
   return search;
 }
 export const pct = (s) => 100 / (1 + Math.exp(-s / 270));

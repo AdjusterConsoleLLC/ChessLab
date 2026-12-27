@@ -1,3 +1,6 @@
+import { budget, cached, duration } from "./workload.js";
+import { automatic, claim, canMate } from "./rules.js";
+import { choose, teaching, replay } from "./evidence.js";
 import { track, chooseStep } from "./training-plan.js";
 import { decisions, summarize } from "./fair-play.js";
 import { syncLibrary, noteVersions, gameKey } from "./library-sync.js";
@@ -99,7 +102,8 @@ const mic = conversation({
         if (paused) return "Resume the game before playing a move.";
         if (c.turn() !== g.me) return "Wait for your turn.";
       } else if (state !== "study") return;
-      if (c.isGameOver()) return "This position is finished.";
+      if (botMatch() ? terminal() : c.isGameOver())
+        return "This position is finished.";
       if (command.error) return command.error;
       const m = command.move;
       ground.cancelMove();
@@ -173,13 +177,16 @@ const mic = conversation({
       const res = await fetch("/api/coach", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: cfg.model, prompt }),
+        body: JSON.stringify({ model: cfg.model, prompt: choose(prompt) }),
         signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
       });
       if (!res.ok) throw Error();
-      const tip = await res.json();
-      if (tip && tip.length < 600 && !/\d|O-O/.test(tip))
-        reply += " " + tip.trim();
+      const tip = teaching(
+        await res.json(),
+        past && note ? note.m.before : review.fen,
+        past && note ? note.r.line : lines[alt ? 1 : 0]?.line,
+      );
+      if (tip) reply += " " + tip;
     } catch {
       if (signal.aborted) return;
     }
@@ -1167,40 +1174,16 @@ function played(m) {
   if (c.turn() === g.me) ground.playPremove();
   else reply();
 }
-function repetitions() {
-  let key = (fen) => fen.split(" ").slice(0, 4).join(" ");
-  return c.isThreefoldRepetition()
-    ? [g.start, ...c.history({ verbose: true }).map((m) => m.after)].filter(
-        (f) => key(f) === key(c.fen()),
-      ).length
-    : 0;
-}
 function terminal() {
-  return (
-    c.isCheckmate() ||
-    c.isStalemate() ||
-    c.isInsufficientMaterial() ||
-    repetitions() >= 5 ||
-    +c.fen().split(" ")[4] >= 150
-  );
+  return !!automatic(c, g.start);
 }
 function claimable() {
-  return c.isThreefoldRepetition() || c.isDrawByFiftyMoves();
+  return claim(c);
 }
 function end() {
-  let reason = c.isCheckmate()
-    ? "Checkmate"
-    : c.isStalemate()
-      ? "Stalemate"
-      : c.isInsufficientMaterial()
-        ? "Insufficient material"
-        : repetitions() >= 5
-          ? "Fivefold repetition"
-          : +c.fen().split(" ")[4] >= 150
-            ? "75 moves"
-            : !friend && c.turn() !== g.me && claimable()
-              ? "Bot claimed draw"
-              : "";
+  let reason =
+    automatic(c, g.start) ||
+    (!friend && c.turn() !== g.me && claimable() ? "Bot claimed draw" : "");
   if (reason) finish(reason, c.isCheckmate() ? other(c.turn()) : null);
   return !!reason;
 }
@@ -1250,19 +1233,7 @@ setInterval(() => {
       if (now - match.expiry < 1800) return;
     }
 
-    let mat = c
-      .board()
-      .flat()
-      .filter((p) => p && p.color !== s && p.type !== "k");
-    finish(
-      "Time expired",
-      mat.length &&
-        (mat.length > 1 ||
-          "prq".includes(mat[0].type) ||
-          c.board().flat().filter(Boolean).length > 3)
-        ? other(s)
-        : null,
-    );
+    finish("Time expired", canMate(c, other(s)) ? other(s) : null);
   }
 }, 150);
 async function reply() {
@@ -1650,8 +1621,123 @@ const score = (n) =>
   Math.abs(n) > 9800
     ? (n < 0 ? "-" : "") + "M" + (10000 - Math.abs(n))
     : (n > 0 ? "+" : "") + (n / 100).toFixed(2);
+function demonstrate(fen, line, at = ply) {
+  if (following()) return notice("Request control to demonstrate moves.");
+  const moves = replay(fen, line);
+  if (!moves || state !== "study")
+    return notice("Return to this position first.");
+  if (at !== ply && !branch && position(g, at).fen() === fen) jump(at);
+  if (c.fen() !== fen)
+    return notice("Position changed. Choose the line again.");
+  const arrows = moves.slice(0, 3).map((m, i) => ({
+    orig: m.from,
+    dest: m.to,
+    brush: ["green", "red", "blue"][i],
+  }));
+  ground.setAutoShapes(arrows);
+  syncMarks(arrows);
+  notice("Green first · red reply · blue continuation");
+}
+async function compareChoice(last) {
+  const id = anId,
+    at = ply - (last ? 1 : 0);
+  const m = last ? c.history({ verbose: true }).at(-1) : null;
+  const fen = m ? m.before : c.fen();
+  if (!last) {
+    modal(
+      "What happens if?",
+      "<small>Choose a legal move to compare with Stockfish.</small>" +
+        select(new Chess(fen).moves(), null, () => {}) +
+        btn(
+          "Compare",
+          () => compare(dialog.querySelector("select").value),
+          "git-compare",
+          "primary",
+        ),
+    );
+  } else await compare(m.san);
+  async function compare(san) {
+    const move = replay(fen, [san])?.[0];
+    if (!move || state !== "study" || id !== anId) return;
+    modal("Checking both lines", "Stockfish is analyzing the reply…");
+    const gate = dialog.firstElementChild;
+    const after = new Chess(move.after);
+    const best = (await quickLines(fen))[0];
+    const reply = after.isGameOver() ? null : (await quickLines(move.after))[0];
+    if (
+      state !== "study" ||
+      anId !== id ||
+      !dialog.open ||
+      gate !== dialog.firstElementChild
+    )
+      return;
+    if (!best || (!reply && !after.isGameOver()))
+      return modal("Comparison unavailable", "Please retry analysis.");
+    const played = [san, ...(reply?.line || [])];
+    const result = after.isCheckmate()
+      ? 10000
+      : after.isGameOver()
+        ? 0
+        : -reply.score;
+    const part = (title, line, points, detail) =>
+      '<section class="card stack"><b>' +
+      title +
+      " · " +
+      esc(score(points)) +
+      "</b><p>" +
+      esc(line.slice(0, 6).join(" ")) +
+      "</p><small>" +
+      esc(detail) +
+      "</small>" +
+      (!following()
+        ? btn(
+            "Show me",
+            () => {
+              close();
+              demonstrate(fen, line, at);
+            },
+            "arrow-up-right",
+            "tiny",
+          )
+        : "") +
+      "</section>";
+    modal(
+      last ? "Why not my move?" : "What happens if?",
+      "<small>Stockfish · depth 10 · scores for " +
+        color(move.color) +
+        ". Independent searches can differ.</small>" +
+        part(
+          last ? "Played" : "Candidate",
+          played,
+          result,
+          idea(fen, san) +
+            (reply
+              ? " After " +
+                reply.line[0] +
+                ", " +
+                idea(move.after, reply.line[0])
+              : after.isCheckmate()
+                ? ""
+                : " Draw."),
+        ) +
+        (best.line[0] === san
+          ? "<b>That matches Stockfish’s first choice.</b>"
+          : part(
+              "Engine choice",
+              best.line,
+              best.score,
+              idea(fen, best.line[0]),
+            )),
+    );
+  }
+}
 function analysis() {
   let r = !branch && g.report?.[ply - 1];
+  if (
+    r &&
+    (!replay(position(g, ply - 1).fen(), r.line) || r.best !== r.line[0])
+  )
+    r = null;
   return (
     "<div class=stack>" +
     row(
@@ -1666,6 +1752,23 @@ function analysis() {
       save();
       panel();
     }) +
+    row(
+      (variations.length && !following()
+        ? btn(
+            "Show me",
+            () => demonstrate(c.fen(), variations[0].line),
+            "",
+            "tiny",
+          )
+        : "") +
+        (ply && !branch
+          ? btn("Why not my move?", () => compareChoice(true), "", "tiny")
+          : "") +
+        (!c.isGameOver()
+          ? btn("What happens if?", () => compareChoice(false), "", "tiny")
+          : ""),
+      "wrap",
+    ) +
     (r
       ? "<div class=card><b>" +
         esc(g.moves[ply - 1]) +
@@ -1766,28 +1869,23 @@ async function ask() {
     let res = await fetch("/api/coach", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: cfg.model, prompt }),
+      body: JSON.stringify({ model: cfg.model, prompt: choose(prompt) }),
     });
     if (!res.ok) throw Error();
     let t = await res.json();
-    if (id === anId) {
-      let safe =
-        t.length < 540 &&
-        !/[0-9]|O-O|\b(?:white|black|play|move|recommend|instead|better|best)\b/i.test(
-          t,
-        );
+    if (id === anId && state === "study") {
       answer =
         facts +
         "\n\n" +
-        (safe
-          ? t
-          : "Compare the squares each piece attacks and look for an immediate reply before committing. Select a candidate above to explore it.");
+        (teaching(t, c.fen(), variations[0]?.line) ||
+          "Compare the squares each piece attacks and look for an immediate reply before committing. Select a candidate above to explore it.");
       chat.push(question, answer);
       currentReview.tip = answer.split("\n\n").at(-1);
       question = "";
     }
   } catch {
-    answer = "Ollama unavailable. Check your model in Settings.";
+    if (id === anId)
+      answer = facts + "\n\nStockfish analysis · local model unavailable.";
   }
   if (state === "study") panel();
 }
@@ -2068,16 +2166,21 @@ function favorite() {
   panel();
   notice(g.star ? "Added to favorites" : "Removed from favorites");
 }
-async function reviewRows(x, active, update) {
+const reviewSearch = cached(reviewEngine),
+  hardwareInfo = desktop.hardware();
+const duty = () => budget(cfg.workload, hardwareInfo.cores, hardwareInfo.ram);
+async function reviewRows(x, active, update, background = false) {
+  const run = (fen) => reviewSearch(fen, active, background ? duty() : 1);
   const p = new Chess(x.start),
     a = [];
-  let before = await reviewEngine(p.fen(), 10, 2);
+  let before = await run(p.fen());
   for (let [i, san] of x.moves.entries()) {
     if (!active()) return null;
     update(i + 1);
     let m = p.move(san),
-      after = !p.moves().length ? [] : await reviewEngine(p.fen(), 10, 2);
-    if (!before.length) break;
+      after = !p.moves().length ? [] : await run(p.fen());
+    if (!active()) return null;
+    if (!before.length) throw Error("No engine result");
     a.push({
       ...grade(
         before,
@@ -2105,13 +2208,14 @@ async function review() {
   try {
     const a = await reviewRows(
       x,
-      () => true,
+      () => state !== "live",
       (i) => {
         progress = "Reviewing " + i + " / " + x.moves.length;
         if (g === x && state === "study" && $("#review"))
           $("#review").textContent = progress;
       },
     );
+    if (!a) return;
     x.report = a;
     if (state === "study" && g === x) refreshReview();
     if (view === "My coach") pages();
@@ -2171,7 +2275,7 @@ function group(arr, fn) {
 }
 let batchBusy = false,
   batchProgress = "",
-  batchFailed = 0,
+  estimatedMs = 0,
   batchEpoch = 0;
 const pendingReviews = () => (cfg.pendingReviews ??= []);
 function queueReviews(list, automatic = false) {
@@ -2180,9 +2284,10 @@ function queueReviews(list, automatic = false) {
   const n = ids.size;
   for (const x of list) if (playable(x) && !x.report?.length) ids.add(x.id);
   cfg.pendingReviews = [...ids];
+  cfg.failedReviews = (cfg.failedReviews || []).filter((k) => !ids.has(k));
   if (!automatic) {
     cfg.queuePaused = false;
-    batchFailed = 0;
+
     notice(
       ids.size - n === 1 ? "One game added" : ids.size - n + " games added",
     );
@@ -2211,6 +2316,40 @@ function queueMarkup(s) {
           "tiny",
         ),
     ) +
+    row(
+      "<label>Background CPU " +
+        select(
+          ["Auto", "Eco", "Balanced", "Fast"],
+          cfg.workload || "Auto",
+          (v) => {
+            cfg.workload = v;
+            estimatedMs = 0;
+            saveLocal();
+            pages();
+          },
+        ) +
+        "</label><small>" +
+        hardwareInfo.cores +
+        " threads · " +
+        hardwareInfo.ram +
+        " GB RAM · target " +
+        Math.round(duty() * 100) +
+        "% of one worker</small>",
+      "wrap",
+    ) +
+    (cfg.failedReviews || [])
+      .map((id) => games.find((x) => x.id === id))
+      .filter((x) => x && !x.report?.length)
+      .map((x) =>
+        row(
+          "<small>" +
+            esc(x.white + " vs " + x.black + " · " + dateLabel(x.date)) +
+            "</small>" +
+            sp +
+            btn("Retry game", () => queueReviews([x]), "rotate-cw", "tiny"),
+        ),
+      )
+      .join("") +
     "<small>Auto review adds newly finished and imported games. The queue runs one game at a time outside play, analysis and training. It resumes when ChessLab reopens.</small>" +
     row(
       (subset.length
@@ -2256,10 +2395,7 @@ function queueStatus() {
       ? count +
         " queued · " +
         (cfg.queuePaused ? "Paused" : batchProgress || "Waiting for Stockfish")
-      : "Queue empty") +
-    (batchFailed
-      ? " · " + batchFailed + " could not be reviewed. Requeue to retry."
-      : "")
+      : "Queue empty") + ""
   );
 }
 function queuePaint() {
@@ -2286,17 +2422,34 @@ async function runQueue() {
     !reviewing &&
     !x?.report?.length;
   batchBusy = true;
+  const waiting = new Set(pendingReviews()),
+    total = games.reduce(
+      (n, z) => n + (waiting.has(z.id) ? z.moves.length : 0),
+      0,
+    ),
+    started = performance.now();
   let remove = false;
   try {
     if (!x || !playable(x) || x.report?.length) {
       remove = true;
       return;
     }
-    const rows = await reviewRows(x, active, (i) => {
-      batchProgress =
-        "Game in progress · " + i + " / " + x.moves.length + " plies";
-      queuePaint();
-    });
+    const rows = await reviewRows(
+      x,
+      active,
+      (i) => {
+        batchProgress =
+          "Game in progress · " + i + " / " + x.moves.length + " plies";
+        if (i >= 3) estimatedMs = (performance.now() - started) / i;
+        if (estimatedMs)
+          batchProgress +=
+            " · about " +
+            duration(estimatedMs * Math.max(1, total - i + 1)) +
+            " left";
+        queuePaint();
+      },
+      true,
+    );
     if (!active() || !rows) return;
     if (!rows.length) throw Error("No engine result");
     x.report = rows;
@@ -2308,13 +2461,15 @@ async function runQueue() {
     }
     remove = true;
   } catch {
-    batchFailed++;
+    if (!active()) return;
+    (cfg.failedReviews ??= []).push(id);
     remove = true;
   } finally {
     batchBusy = false;
     batchProgress = "";
     if (remove && pendingReviews()[0] === id) {
       pendingReviews().shift();
+      if (pendingReviews().length) setTimeout(runQueue, 30);
       saveLocal();
       if (["My coach", "Statistics"].includes(view)) pages();
       else if (view === "Library") library();
@@ -3345,6 +3500,7 @@ async function sync(name) {
     return r.json();
   };
   try {
+    checkpoint("Before import");
     update("Fetching months…");
     let months = (await get("archives")).archives.reverse(),
       seen = new Set(games.map((x) => x.url)),
@@ -5500,6 +5656,7 @@ function attachLibrary() {
     cloud,
     uid: account,
     savePrefs: saveLocal,
+    checkpoint: () => checkpoint("Before merge"),
     write: (batch) => db.setMany(batch.map((x) => [x.id, x])),
     validate: (x) => {
       if (
@@ -5541,17 +5698,32 @@ function cloudDialog() {
   const locked = cfg.libraryAccount && cfg.libraryAccount !== account;
   modal(
     "Cloud sync",
-    row(
-      "<b>" +
-        esc(profile) +
-        " → " +
-        esc(handle) +
-        "</b>" +
-        sp +
-        "<small role=status id=syncStatus>" +
-        esc(syncStatus) +
-        "</small>",
-    ) +
+    (privateSync
+      ? btn(
+          "Sync details",
+          () =>
+            modal(
+              "Sync details",
+              privateSync
+                .details()
+                .map((k) => "<p>" + esc(k) + "</p>")
+                .join("") + btn("Back", cloudDialog),
+            ),
+          "list",
+          "tiny",
+        )
+      : "") +
+      row(
+        "<b>" +
+          esc(profile) +
+          " → " +
+          esc(handle) +
+          "</b>" +
+          sp +
+          "<small role=status id=syncStatus>" +
+          esc(syncStatus) +
+          "</small>",
+      ) +
       (locked
         ? "<p>This local profile is linked to a different account. Use a separate local profile or sign in to the original account.</p>" +
           btn("Local profiles", profiles)
@@ -5907,6 +6079,8 @@ async function generateLesson(request) {
 }
 async function coachLesson(l) {
   assist(l);
+  if (!replay(l.start, l.solution))
+    return notice("This line needs fresh analysis.");
   const line = l.solution.join(" ");
   l.feedback = "Engine line · " + line + " — " + idea(l.start, l.solution[0]);
   panel();
@@ -5914,19 +6088,20 @@ async function coachLesson(l) {
   try {
     const tip = await postJSON("coach", {
       model: cfg.model,
-      prompt:
+      prompt: choose(
         "Give one short chess practice tip for a " +
-        estimate() +
-        " Elo player. Exercise " +
-        l.name +
-        ". FEN " +
-        l.start +
-        ". Verified line " +
-        line +
-        ". Explain the idea without additional variations.",
+          estimate() +
+          " Elo player. Exercise " +
+          l.name +
+          ". FEN " +
+          l.start +
+          ". Verified line " +
+          line +
+          ". Explain the idea without additional variations.",
+      ),
     });
-    if (lesson === l && typeof tip === "string") {
-      l.feedback += " Coach · " + tip.slice(0, 450);
+    if (lesson === l && teaching(tip)) {
+      l.feedback += " Coach · " + teaching(tip, l.start, l.solution);
       panel();
     }
   } catch {}
@@ -6753,10 +6928,105 @@ setInterval(() => {
   for (let id of handlers.keys()) if (!refs.has(id)) handlers.delete(id);
 }, 30000);
 
+function checkpoint(reason, id) {
+  const r = window.desktop.snapshots(reason, id);
+  if (r?.error || !r) throw Error(r?.error || "Recovery unavailable");
+  return r;
+}
+function dailyCopy() {
+  if (!localStorage.setup || state === "live") return;
+  try {
+    checkpoint("Daily");
+  } catch (e) {
+    notice("Backup failed · " + e.message);
+  }
+}
+setTimeout(dailyCopy, 2500);
+setInterval(dailyCopy, 3600000);
+function recoveryList() {
+  const rows = checkpoint("list");
+  modal(
+    "Recovery points",
+    "<small>Last 20 copies for " +
+      esc(profile) +
+      ". Stored on this computer. Keep an external backup too.</small>" +
+      btn(
+        "Create recovery point",
+        () => {
+          checkpoint("Manual");
+          recoveryList();
+        },
+        "archive",
+        "primary",
+      ) +
+      '<div class="stack scroll" style="max-height:46vh">' +
+      rows
+        .map((r) =>
+          row(
+            "<div>" +
+              esc(new Date(r.created).toLocaleString()) +
+              "<br><small>" +
+              esc(r.reason + " · " + r.version) +
+              "</small></div>" +
+              sp +
+              btn("Preview", () => previewCopy(r)),
+          ),
+        )
+        .join("") +
+      "</div>" +
+      btn("Back", backups),
+  );
+}
+function previewCopy(r) {
+  const x = checkpoint("preview", r.id);
+  function restore(mode) {
+    if (syncing || batchBusy || reviewing || state !== "setup")
+      return notice("Pause reviews and finish any import or game first.");
+    if (
+      mode === "restore" &&
+      !confirm(
+        "Replace this profile’s library and training? A recovery point will be kept.",
+      )
+    )
+      return;
+    privateSync?.close();
+    try {
+      checkpoint(mode, r.id);
+      location.reload();
+    } catch (err) {
+      attachLibrary();
+      throw err;
+    }
+  }
+  modal(
+    "Restore preview",
+    "<p>" +
+      esc(profile) +
+      " · " +
+      esc(new Date(r.created).toLocaleString()) +
+      "</p><b>" +
+      x.games +
+      " games · " +
+      x.notes +
+      " with notes · " +
+      x.marked +
+      " with drawings</b><p>" +
+      x.openings +
+      " repertoire entries · " +
+      x.sessions +
+      " training sessions</p><small>Current library has " +
+      x.current +
+      " games. Open a separate local profile to compare safely, or replace this library and training. Cloud sync and automatic review will be paused.</small>" +
+      btn("Open as new profile", () => restore("clone"), "copy", "primary") +
+      btn("Replace current library", () => restore("restore")) +
+      btn("Back", recoveryList),
+  );
+}
 function backups() {
   modal(
     "Local library",
-    "<p>Keep a separate copy of your games, notes and favorites. Restore adds missing games to the current profile. Reviews can be regenerated.</p>" +
+    btn("Recovery points", recoveryList, "history", "primary") +
+      "<p>Keep a separate copy of your games, notes and favorites. Restore adds missing games to the current profile. Reviews can be regenerated.</p>" +
       btn(
         "Download backup",
         () => {
@@ -6833,6 +7103,17 @@ function backups() {
               batch.push(x);
               known.add(id);
             }
+            if (
+              !confirm(
+                "Add " +
+                  batch.length +
+                  " missing games with " +
+                  batch.filter((x) => x.notes).length +
+                  " annotated games? Existing games stay unchanged.",
+              )
+            )
+              return;
+            checkpoint("Before import");
             for (const x of batch) privateSync?.localGame(x);
             await db.setMany(batch.map((x) => [x.id, x]));
             games.push(...batch);
@@ -6855,7 +7136,13 @@ function quickLines(fen) {
   if (!quickCache.has(fen)) {
     if (quickCache.size >= 120)
       quickCache.delete(quickCache.keys().next().value);
-    quickCache.set(fen, reviewEngine(fen, 10, 2));
+    quickCache.set(
+      fen,
+      reviewEngine(fen, 10, 2).then((lines) => {
+        if (!lines.length) quickCache.delete(fen);
+        return lines;
+      }),
+    );
   }
   return quickCache.get(fen);
 }
@@ -6872,7 +7159,7 @@ async function refreshReview() {
     const i = moves.length - 1 - offset,
       m = moves[i];
     let r = (!branch || i < selectedId) && g.report?.[i];
-    if (!r) {
+    if (!r || r.best !== r.line?.[0] || !replay(m.before, r.line)) {
       const before = await quickLines(m.before);
       if (!valid() || !before.length) return;
       const afterPosition = new Chess(m.after);

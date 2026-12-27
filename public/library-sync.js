@@ -169,6 +169,7 @@ export function syncLibrary({
   cloud,
   uid,
   savePrefs,
+  checkpoint,
   write,
   render,
   status,
@@ -232,6 +233,8 @@ export function syncLibrary({
     let bytes = 0,
       prefs = false;
     try {
+      if (pending.size >= 10 && [...pending].some((id) => remote.has(id)))
+        checkpoint?.();
       for (const id of pending) {
         const old = remote.get(id),
           x = records.get(id);
@@ -360,6 +363,33 @@ export function syncLibrary({
   window.addEventListener("online", connect);
   window.addEventListener("offline", offline);
   return {
+    details() {
+      const names = new Map(
+        [...records].map(([id, x]) => [
+          id,
+          x.white +
+            " vs " +
+            x.black +
+            " · " +
+            new Date(x.date).toLocaleDateString(),
+        ]),
+      );
+      const conflicts = [...records].filter(
+        ([, x]) => noteVersions(x).length > 1,
+      );
+      return [
+        "Pending · " + pending.size + " · Oversized · " + oversize.size,
+        ...[...new Set([...pending, ...oversize])].map(
+          (id) =>
+            (oversize.has(id) ? "Too large · " : "Waiting · ") +
+            (names.get(id) || "Training"),
+        ),
+        "Multiple saved notes · " +
+          conflicts.length +
+          ". Open Notes in review to compare and restore.",
+        ...conflicts.map(([id]) => names.get(id)),
+      ];
+    },
     localGame,
     localPrefs,
     connect,

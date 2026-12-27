@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld("desktop", {
   vault: (key, value) => ipcRenderer.sendSync("vault", key, value),
   prefs: () => ipcRenderer.sendSync("prefs"),
   save: (k, v) => ipcRenderer.sendSync("savePref", k, v),
+  snapshots: (action, id) => ipcRenderer.sendSync("snapshots", action, id),
   games: () => ipcRenderer.sendSync("games"),
   write: (rows) => ipcRenderer.sendSync("writeGames", rows),
   hardware: () => ipcRenderer.sendSync("hardware"),

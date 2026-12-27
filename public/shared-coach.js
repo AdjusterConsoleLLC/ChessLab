@@ -1,3 +1,4 @@
+import { choose, teaching, replay } from "./evidence.js";
 import { Chess } from "./chess.js";
 import { idea, engine } from "./engine.js";
 import { speak, stopVoice, speaking, unlockVoice } from "./voice.js";
@@ -196,17 +197,12 @@ export function sharedCoach({
           const r = await fetch("/api/coach", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ model: cfg.model, prompt }),
+            body: JSON.stringify({ model: cfg.model, prompt: choose(prompt) }),
             signal: AbortSignal.any([abort.signal, AbortSignal.timeout(12000)]),
           });
           if (r.ok) {
-            const tip = await r.json();
-            if (
-              typeof tip === "string" &&
-              tip.trim() &&
-              !tip.includes("<think>")
-            )
-              text += " " + tip.trim().slice(0, 550);
+            const tip = teaching(await r.json(), base, line);
+            if (tip) text += " " + tip;
           }
         }
       }
@@ -251,7 +247,8 @@ export function sharedCoach({
         d.line.length <= 5 &&
         d.line.every((m) => typeof m === "string" && m.length < 14) &&
         typeof d.fen === "string" &&
-        d.fen.length < 120
+        d.fen.length < 120 &&
+        (!d.line.length || replay(d.fen, d.line))
       )
         complete(key, d.text, d.line, d.fen);
     },

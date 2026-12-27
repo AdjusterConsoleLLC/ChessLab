@@ -12,6 +12,7 @@ if (crypto.createHash("sha512").update(bytes).digest("base64") !== info.files[0]
 const alias = "dist/ChessLab-Setup.exe"
 fs.writeFileSync(alias, bytes)
 if (process.argv.includes("--publish")) {
+  require("./check-release.cjs")()
   const commit = execFileSync("git", ["rev-parse","HEAD"], {encoding:"utf8"}).trim()
   execFileSync(process.env.GH_PATH || "gh", ["release","create","v"+version,"--repo",repository,"--target",commit,"--latest","--generate-notes",file,alias,"dist/latest.yml",...process.argv.slice(3)], {stdio:"inherit"})
 }

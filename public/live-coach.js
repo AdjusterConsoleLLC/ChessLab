@@ -1,3 +1,4 @@
+import { choose, teaching } from "./evidence.js";
 import { Chess } from "./chess.js";
 // Bot games only. A dedicated Stockfish queue keeps coaching independent of playing strength.
 export function createLiveCoach({
@@ -318,7 +319,8 @@ export function createLiveCoach({
           " at that time. Alternative line: " +
           previous.line.slice(0, 4).join(" ")
         : s.next || "Bot to move. Do not recommend a player move yet.";
-      let alternative = "";
+      let alternative = "",
+        evidenceLine = previous?.line || s.options?.[0]?.line;
       const mentioned =
         q.match(
           /\b(?:[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?)[+#]?/g,
@@ -335,6 +337,7 @@ export function createLiveCoach({
           const replies = next.isGameOver() ? [] : await lines(move.after);
           if (disposed || controller.signal.aborted) return;
           const line = [move.san, ...(replies[0]?.line || [])];
+          evidenceLine = line;
           alternative =
             "For the requested move " +
             move.san +
@@ -388,42 +391,21 @@ export function createLiveCoach({
           ...(speechSignal ? [speechSignal] : []),
           AbortSignal.timeout(90000),
         ]),
-        body: JSON.stringify({ model: cfg.model, prompt }),
+        body: JSON.stringify({ model: cfg.model, prompt: choose(prompt) }),
       });
       if (!res.ok) throw Error();
       const response = await res.json();
       if (typeof response !== "string" || !response.trim()) throw Error();
-      const evidence = [fact, q, previous ? s.feedback : ""]
-        .join(" ")
-        .toLowerCase();
-      const tip = response
-        .trim()
-        .split(/(?<=[.!?])\s+/)
-        .filter((sentence) =>
-          (
-            sentence
-              .toLowerCase()
-              .match(
-                /\b(?:king|queen|rook|pawn|knight|bishop|center|pin|fork|checkmate|castle|check)s?\b/g,
-              ) || []
-          ).every((word) => evidence.includes(word.replace(/s$/, ""))),
-        )
-        .filter(
-          (sentence) =>
-            !/\d|O-O|\b(?:wins?|loses?|captures?|takes?) (?:the |a |your |their )?(?:pawn|rook|queen|bishop|knight)\b/i.test(
-              sentence,
-            ),
-        )
-        .slice(0, 2)
-        .join(" ");
-      const lesson = tip || (previous && s.lesson);
+      const lesson =
+        teaching(response, fen, evidenceLine) || (previous && s.lesson);
       item.a = fact + (lesson ? "\n\n" + lesson : "");
     } catch {
       item.a =
+        item.a?.split("\n\nThinking…")[0] ||
         "Local AI unavailable. " +
-        (s.feedback || "") +
-        " " +
-        (s.next || "Check that Ollama is running.");
+          (s.feedback || "") +
+          " " +
+          (s.next || "Check that Ollama is running.");
     } finally {
       request = null;
       submit.disabled = false;
