@@ -81,6 +81,8 @@ try {
   await click(p, "Resume guided practice");
   const { Chess } = await import("../public/chess.js");
   const puzzle = new Chess(saved.fen);
+  console.log("Guided test", saved.fen, saved.moves);
+  await p.waitForTimeout(350);
   for (let i = 0; i < saved.moves.length; i++) {
     const m = puzzle.move(saved.moves[i]);
     if (i % 2) continue;
@@ -93,9 +95,15 @@ try {
         board.y + (board.height * ((m.color === "w" ? 7 - r : r) + 0.5)) / 8,
       );
     }
+    if (m.promotion)
+      await click(
+        p,
+        { q: "Queen", r: "Rook", n: "Knight", b: "Bishop" }[m.promotion],
+      );
     if (saved.mate) break;
     await p.waitForTimeout(300);
   }
+  console.log("Drill outcome", await p.innerText("#panel"));
   await click(p, "Next guided drill");
   await click(p, "Training menu");
   await p.waitForSelector('#guidedPlan:has-text("1/5 solved")');
@@ -326,6 +334,9 @@ try {
   await click(p, "Challenge");
   for (const page of [p, q]) await page.waitForSelector("#matchText");
   console.log("Public matchmaking passed");
+  await p.evaluate(() => {
+    window.matchChannel = window.testChannel;
+  });
   for (const [page, file, rank1, rank2] of [
     [p, 4.5, 6.5, 4.5],
     [q, 3.5, 6.5, 4.5],
@@ -371,14 +382,29 @@ try {
       observer.observe(document.body, { childList: true, subtree: true });
     });
   await p.evaluate(() => {
-    if (window.testChannel.readyState !== "open")
+    if (window.matchChannel.readyState !== "open")
       throw Error("Test channel was not open");
-    window.testChannel.close();
+    window.matchChannel.close();
   });
   for (const page of [p, q])
-    await page.waitForFunction(() => window.sawCountdown, null, {
-      timeout: 35000,
-    });
+    await page
+      .waitForFunction(() => window.sawCountdown, null, {
+        polling: 200,
+        timeout: 35000,
+      })
+      .catch(async (err) => {
+        for (const current of [p, q])
+          console.log(
+            "Recovery state",
+            await current.evaluate(() => [
+              window.sawCountdown,
+              window.matchChannel?.readyState,
+              window.testChannel?.readyState,
+              document.querySelector("#panel")?.innerText.slice(0, 160),
+            ]),
+          );
+        throw err;
+      });
   console.log("Both clients entered recovery");
   for (const page of [p, q]) await page.waitForSelector("#matchText");
   if ((await q.inputValue("#matchText")) !== "draft survives")

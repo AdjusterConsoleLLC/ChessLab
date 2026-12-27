@@ -99,7 +99,7 @@ try {
   const saved = await p.evaluate(
     () => JSON.parse(desktop.prefs()["prefs:Test"]).guided,
   );
-  if (saved.gameId !== "sample") throw Error("Expected a due personal mistake");
+  if (saved.gameId !== "g-sample") throw Error("Expected a due personal mistake");
   const board = await p.locator("cg-board").boundingBox();
   const m = new Chess(saved.fen).move(saved.moves[0]);
   for (const square of [m.from, m.to]) {

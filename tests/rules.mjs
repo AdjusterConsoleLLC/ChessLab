@@ -30,6 +30,22 @@ try {
       return db;
     }),
   );
+  const library = (db) => doc(db, "cl_library", names[0], "records", "g-first");
+  const data1 = { version: 1, payload: "{}", updated: serverTimestamp() };
+  await assertFails(setDoc(library(b), data1));
+  await assertSucceeds(setDoc(library(a), data1));
+  await assertFails(getDoc(library(b)));
+  await assertFails(getDoc(library(env.unauthenticatedContext().firestore())));
+  await assertFails(setDoc(library(a), data1));
+  await assertFails(setDoc(library(a), { ...data1, version: 3 }));
+  await assertFails(
+    setDoc(library(a), { ...data1, version: 2, foreign: true }),
+  );
+  await assertSucceeds(setDoc(library(a), { ...data1, version: 2 }));
+  await assertFails(deleteDoc(library(b)));
+  console.log(
+    "Private library ownership, schema and stale revision protection passed",
+  );
   const pair = names[0] + "~" + names[1];
   const link = (db) => doc(db, "cl_links", pair);
   await assertSucceeds(

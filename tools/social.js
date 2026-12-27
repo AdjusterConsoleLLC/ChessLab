@@ -145,6 +145,9 @@ export function connect(config, local, notify, error) {
     }
   }
   onAuthStateChanged(auth, (user) => load(user).catch(error));
+  window.addEventListener("online", () => {
+    if (auth.currentUser && !me) load(auth.currentUser).catch(error);
+  });
   const nameOf = (s) => {
     const n = s.trim().toLowerCase();
     if (!/^[a-z][a-z0-9_]{2,23}$/.test(n))
@@ -155,6 +158,43 @@ export function connect(config, local, notify, error) {
   };
   return {
     ...standings(db, () => me),
+    library(uid, receive, failed) {
+      if (!me || auth.currentUser?.uid !== uid) throw Error("Sign in again");
+      const home = collection(db, "cl_library", uid, "records");
+      let initial = true;
+      const stop = onSnapshot(
+        home,
+        { includeMetadataChanges: true },
+        (snap) => {
+          if (
+            auth.currentUser?.uid !== uid ||
+            snap.metadata.fromCache ||
+            snap.metadata.hasPendingWrites
+          )
+            return;
+          receive(
+            snap.docs.map((d) => [d.id, d.data()]),
+            initial,
+          );
+          initial = false;
+        },
+        failed,
+      );
+      return {
+        stop,
+        async push(rows) {
+          if (auth.currentUser?.uid !== uid) throw Error("Account changed");
+          const batch = writeBatch(db);
+          for (const [id, payload, version] of rows)
+            batch.set(doc(home, id), {
+              version,
+              payload,
+              updated: serverTimestamp(),
+            });
+          await batch.commit();
+        },
+      };
+    },
     blocks: (fn) =>
       onSnapshot(
         collection(db, "cl_blocks", me, "users"),

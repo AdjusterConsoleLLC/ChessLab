@@ -47,6 +47,20 @@ service cloud.firestore {
     allow create,update: if signed() && request.resource.data.keys().hasOnly(['rating','games','last']) &&
        request.resource.data.rating is int && request.resource.data.games is int && request.resource.data.last.matches('^[a-f0-9]{64}$') && authorized(request.resource.data);
   }
+  // A private library stores versioned JSON records scoped to a Firebase UID.
+  // Game records and training state are never public leaderboard records.
+  match /cl_library/{uid}/records/{key} {
+    function owner(){return signed() && request.auth.uid==uid;}
+    function validRecord(){
+      let r=request.resource.data;
+      return key.size()<=512 && key.matches('^(training|g-[a-zA-Z0-9_%-]+)$') &&
+        r.keys().hasOnly(['version','payload','updated']) && r.version is int &&
+        r.updated==request.time && r.payload is string && r.payload.size()>0 && r.payload.size()<=820000;
+    }
+    allow read: if owner();
+    allow create: if owner() && validRecord() && request.resource.data.version==1;
+    allow update: if owner() && validRecord() && request.resource.data.version==resource.data.version+1;
+  }
   match /cl_accounts/{uid} {
    allow get: if signed() && uid==request.auth.uid;
    allow create: if signed() && uid==request.auth.uid && request.resource.data.keys().hasOnly(['name']) &&

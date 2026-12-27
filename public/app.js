@@ -1,5 +1,6 @@
 import { track, chooseStep } from "./training-plan.js";
 import { decisions, summarize } from "./fair-play.js";
+import { syncLibrary, noteVersions, gameKey } from "./library-sync.js";
 import { reconcile } from "./recovery.js";
 import { sharedCoach } from "./shared-coach.js";
 import { matchChat } from "./match-chat.js";
@@ -291,8 +292,13 @@ const defaults = {
   order: ["Review", "Analysis", "Moves", "Notes"],
   size: 780,
 };
+let privateSync = null;
+const saveLocal = () => (localStorage[key()] = JSON.stringify(cfg));
 let cfg = { ...defaults, ...JSON.parse(localStorage[key()] || "{}") },
-  save = () => (localStorage[key()] = JSON.stringify(cfg));
+  save = () => {
+    privateSync?.localPrefs();
+    saveLocal();
+  };
 if (!cfg.order.includes("Review")) cfg.order.unshift("Review");
 let games = (await db.values())
   .filter((x) => x.owner === profile)
@@ -1007,6 +1013,7 @@ const search = engine(),
 function persist(x = g) {
   if (!x.id) return;
   if (!games.includes(x)) games.unshift(x);
+  privateSync?.localGame(x);
   return db.set(x.id, x);
 }
 function game(fen = start, moves = [], side = cfg.side) {
@@ -1560,6 +1567,29 @@ const quickCache = new Map();
 let variations = [],
   anId = 0,
   chat = [];
+function validMarks(marks) {
+  const square = (v) => typeof v === "string" && /^[a-h][1-8]$/.test(v);
+  return (marks || [])
+    .slice(0, 64)
+    .filter(
+      (x) =>
+        x &&
+        square(x.orig) &&
+        (x.dest == null || square(x.dest)) &&
+        ["annotation", "green", "yellow", "blue", "red"].includes(x.brush),
+    )
+    .map(({ orig, dest, brush }) => ({ orig, dest: dest ?? undefined, brush }));
+}
+function saveMarks() {
+  if (branch || state !== "study") return;
+  const marks = validMarks(ground.state.drawable.shapes);
+  if (!marks.length && !g.markings?.[ply]?.length)
+    return notice("Draw on the board with right-click first.");
+  (g.markings ??= {})[ply] = marks;
+  saveStudy();
+  panel();
+  notice(marks.length ? "Markings saved at ply " + ply : "Markings removed");
+}
 function jump(n, initial = false) {
   if (!initial && following()) return notice("Request control to navigate");
   if (cfg.commentary) $("#panel").scrollTop = 0;
@@ -1567,6 +1597,7 @@ function jump(n, initial = false) {
   branch = false;
   c = position(g, ply);
   board();
+  if (!canReplay()) ground.setShapes(validMarks(g.markings?.[ply]));
   analyze();
 }
 async function analyze() {
@@ -1939,7 +1970,20 @@ function studyPanel() {
                   btn("Save notes", () => {
                     g.notes = $("#notes").value;
                     saveStudy();
-                  })) +
+                    panel();
+                  }) +
+                  (!branch
+                    ? btn(
+                        "Save markings",
+                        saveMarks,
+                        "pencil",
+                        "tiny",
+                        "Save markings",
+                      )
+                    : "") +
+                  (noteVersions(g).length > 1
+                    ? btn("Note history", noteHistory, "history", "tiny")
+                    : "")) +
           "</details>",
       )
       .join("") +
@@ -2268,6 +2312,7 @@ function pages() {
                 "heart",
                 stars ? "active loved" : "",
               ) +
+              mini("cloud", cloudDialog, "Cloud sync") +
               mini("archive", backups, "Backup or restore"),
           ) +
           "<div class=grid id=list></div></div>"
@@ -2375,6 +2420,7 @@ async function sync(name) {
           skip++;
         }
       }
+      for (const x of batch) privateSync?.localGame(x);
       await db.setMany(batch.map((x) => [x.id, x]));
       games.push(...batch);
       count += batch.length;
@@ -2452,11 +2498,13 @@ function trainingPanel() {
               black: "Black",
             }),
           )) +
-      (lesson.guided
-        ? guidedTools(lesson)
-        : lesson.generated
-          ? lessonTools(lesson)
-          : "") +
+      (lesson.line
+        ? lineActions(lesson)
+        : lesson.guided
+          ? guidedTools(lesson)
+          : lesson.generated
+            ? lessonTools(lesson)
+            : "") +
       btn("Training menu", training, "arrow-left")
     );
   return (
@@ -2467,6 +2515,7 @@ function trainingPanel() {
     }) +
     (topic === "Openings"
       ? field("query", query, "Search openings") +
+        practiceHeader() +
         btn(rep ? "All openings" : "My repertoire", () => {
           rep = !rep;
           panel();
@@ -2606,7 +2655,12 @@ async function guidedNext() {
   if (view !== "Training") return;
   const saved = cfg.guided;
   if (saved) {
-    const x = games.find((x) => x.id === saved.gameId);
+    const x = games.find(
+      (x) =>
+        x.id === saved.gameId ||
+        gameKey(x) === saved.gameId ||
+        gameKey(x) === "g-" + saved.gameId,
+    );
     if (!saved.gameId || x?.report?.[saved.i]?.best === saved.moves[0]) {
       drill(
         saved.name,
@@ -2646,7 +2700,7 @@ async function guidedNext() {
     moves: [...lesson.solution],
     mate: lesson.mate,
     auto: lesson.auto,
-    gameId: lesson.retryInfo?.x.id,
+    gameId: lesson.retryInfo ? gameKey(lesson.retryInfo.x) : undefined,
     i: lesson.retryInfo?.i,
   };
   save();
@@ -2855,6 +2909,7 @@ function checkDrill(m) {
         const card = cfg.reviewDrills.shift();
         if (l.failed) cfg.reviewDrills.push(card);
       }
+      if (l.line) completeLine(l);
       if (l.guided) delete cfg.guided;
       cfg.sessions = [
         ...(cfg.sessions || []),
@@ -2883,6 +2938,130 @@ function checkDrill(m) {
   board();
   panel();
 }
+let repertoireSide = "w";
+function openingKey(line, side) {
+  return side + " " + line.moves.join(" ");
+}
+function dueLines(side) {
+  return lines
+    .filter(
+      (x) => cfg.rep?.includes(x.name) && (side === "w" || x.moves.length >= 2),
+    )
+    .map((x) => ({
+      x,
+      due: cfg.openingScores?.[openingKey(x, side)]?.due || 0,
+    }))
+    .filter((a) => a.due <= Date.now())
+    .sort((a, b) => (a.due || Infinity) - (b.due || Infinity));
+}
+function practiceHeader() {
+  const due = dueLines(repertoireSide);
+  return row(
+    select(
+      ["White", "Black"],
+      color(repertoireSide).replace(/^./, (c) => c.toUpperCase()),
+      (v) => {
+        repertoireSide = v[0].toLowerCase();
+        panel();
+        explore();
+      },
+    ) +
+      btn(
+        "Review due · " + due.length,
+        () =>
+          due.length
+            ? startLine(due[0].x, repertoireSide)
+            : notice(
+                "No lines due for this side. Bookmark a line or practice any listed opening.",
+              ),
+        "repeat",
+        "tiny",
+      ),
+  );
+}
+function startLine(line, side) {
+  if (!line.moves[0] || (side === "b" && line.moves.length < 2))
+    return notice("This opening ends before Black moves.");
+  const p = new Chess();
+  const moves = line.moves.map((m) => p.move(m).san);
+  const startFen =
+    side === "b" ? (p.reset(), p.move(moves.shift()), p.fen()) : start;
+  drill(line.name, startFen, moves, true);
+  lesson.line = { line, side };
+  lesson.feedback =
+    "Play " +
+    color(side) +
+    ". " +
+    (side === "b" ? "White opened with " + line.moves[0] + ". " : "") +
+    "Find the next repertoire move.";
+  panel();
+}
+function completeLine(l) {
+  const { line, side } = l.line;
+  const key = openingKey(line, side);
+  cfg.openingScores ??= {};
+  const old = cfg.openingScores[key];
+  const streak = l.failed ? 0 : (old?.streak || 0) + 1;
+  const due =
+    Date.now() +
+    (l.failed ? 600000 : Math.min(30, 2 ** (streak - 1)) * 86400000);
+  cfg.openingScores[key] = { streak, due, attempts: (old?.attempts || 0) + 1 };
+}
+function lineActions(l) {
+  const { line, side } = l.line;
+  const score = cfg.openingScores?.[openingKey(line, side)];
+  const next = dueLines(side)[0];
+  return (
+    (l.done
+      ? "<small>" +
+        (l.failed
+          ? "Assisted · retry in 10 minutes"
+          : "Unassisted · streak " +
+            score.streak +
+            " · next " +
+            new Date(score.due).toLocaleDateString()) +
+        "</small>" +
+        row(
+          btn(
+            "Repeat line",
+            () => startLine(line, side),
+            "rotate-ccw",
+            "tiny",
+          ) +
+            (next
+              ? btn(
+                  "Next due",
+                  () => startLine(next.x, side),
+                  "arrow-right",
+                  "primary",
+                )
+              : ""),
+        )
+      : "") +
+    (!cfg.rep?.includes(line.name)
+      ? btn(
+          "Save to repertoire",
+          () => {
+            (cfg.rep ??= []).push(line.name);
+            save();
+            panel();
+          },
+          "bookmark",
+        )
+      : "") +
+    btn(
+      "Back to openings",
+      () => {
+        training();
+        topic = "Openings";
+        panel();
+        explore();
+      },
+      "arrow-left",
+    )
+  );
+}
+
 function explore() {
   $("#query").oninput = (e) => {
     query = e.target.value;
@@ -2893,6 +3072,7 @@ function explore() {
     .filter(
       (x) =>
         (!rep || cfg.rep.includes(x.name)) &&
+        (repertoireSide === "w" || x.moves.length > 1) &&
         (x.name + x.eco).toLowerCase().includes(query.toLowerCase()),
     )
     .slice(0, 35)
@@ -2902,9 +3082,16 @@ function explore() {
         esc(x.name) +
         "</b><br><small>" +
         esc(x.moves.join(" ")) +
+        (cfg.openingScores?.[openingKey(x, repertoireSide)]
+          ? " · Next review " +
+            new Date(
+              cfg.openingScores[openingKey(x, repertoireSide)].due,
+            ).toLocaleString()
+          : "") +
         "</small>" +
         row(
-          btn("Learn", () => drill(x.name, start, x.moves), "", "tiny") +
+          btn("Practice", () => startLine(x, repertoireSide), "", "tiny") +
+            btn("Learn", () => drill(x.name, start, x.moves), "", "tiny") +
             btn(
               "Explore",
               () =>
@@ -2924,10 +3111,12 @@ function explore() {
                   ? cfg.rep.filter((n) => n !== x.name)
                   : [...cfg.rep, x.name];
                 save();
+                panel();
                 explore();
               },
               "Toggle repertoire",
             ),
+          "wrap",
         ) +
         "</div>",
     )
@@ -3721,6 +3910,7 @@ function updatePeople(id, name, users) {
     social = null;
     challenge = null;
     syncRatings();
+    attachLibrary();
     unwatchBlocks?.();
     blocked = [];
     if (handle) {
@@ -4289,6 +4479,144 @@ function renderPeople() {
       .join("") || "<p>Search for a username to send your first request.</p>";
   paint();
 }
+let syncStatus = "Off";
+function libraryStatus(message) {
+  syncStatus = message;
+  if ($("#syncStatus")) $("#syncStatus").textContent = message;
+}
+function attachLibrary() {
+  privateSync?.close();
+  privateSync = null;
+  libraryStatus("Off");
+  if (
+    !account ||
+    !handle ||
+    cfg.libraryAccount !== account ||
+    !cfg.libraryEnabled
+  )
+    return;
+  privateSync = syncLibrary({
+    cfg,
+    profile,
+    games,
+    cloud,
+    uid: account,
+    savePrefs: saveLocal,
+    write: (batch) => db.setMany(batch.map((x) => [x.id, x])),
+    validate: (x) => {
+      if (
+        !Number.isFinite(x.date) ||
+        typeof x.start !== "string" ||
+        !Array.isArray(x.moves) ||
+        x.moves.some((s) => typeof s !== "string" || s.length > 18)
+      )
+        throw Error("Invalid library record");
+      new Chess(x.start);
+    },
+    canApply: () =>
+      state !== "live" &&
+      state !== "drill" &&
+      !reviewing &&
+      !syncing &&
+      !(
+        $("#notes") &&
+        state === "study" &&
+        (document.activeElement === $("#notes") ||
+          $("#notes").value !== (g.notes || ""))
+      ),
+    status: libraryStatus,
+    render: () => {
+      if (view === "Library") library();
+      else if (view === "Statistics") pages();
+      else if (state === "study") {
+        if ($("#notes")) $("#notes").value = g.notes || "";
+        panel();
+      } else if (view === "Training" && !lesson) {
+        panel();
+        if (topic === "Openings") explore();
+      }
+    },
+  });
+}
+function cloudDialog() {
+  if (!handle || !account) return friends();
+  const locked = cfg.libraryAccount && cfg.libraryAccount !== account;
+  modal(
+    "Cloud sync",
+    row(
+      "<b>" +
+        esc(profile) +
+        " → " +
+        esc(handle) +
+        "</b>" +
+        sp +
+        "<small role=status id=syncStatus>" +
+        esc(syncStatus) +
+        "</small>",
+    ) +
+      (locked
+        ? "<p>This local profile is linked to a different account. Use a separate local profile or sign in to the original account.</p>" +
+          btn("Local profiles", profiles)
+        : "<p>Merge completed games, saved studies, notes, favorites, game reviews, repertoire and training progress with this account’s private Firebase library.</p><small>Enable on each device. Downloads stay on this computer after sign-out. Live games, credentials, chat and fair-play scans stay local. Automatic sync waits during a game, drill or note edit.</small>" +
+          (privateSync
+            ? row(
+                btn(
+                  "Sync now",
+                  () => privateSync.connect(),
+                  "refresh-cw",
+                  "primary",
+                ) +
+                  btn("Pause sync", () => {
+                    cfg.libraryEnabled = false;
+                    saveLocal();
+                    attachLibrary();
+                    cloudDialog();
+                  }),
+              ) +
+              "<small>Pausing keeps both copies. Newer edits win for the same field. The last 12 saved note versions are available from review.</small>"
+            : btn(
+                "Enable cloud sync",
+                () => {
+                  cfg.libraryAccount = account;
+                  cfg.libraryEnabled = true;
+                  saveLocal();
+                  attachLibrary();
+                  cloudDialog();
+                },
+                "cloud",
+                "primary",
+              )) +
+          btn("Back to friends", friends)),
+  );
+}
+function noteHistory() {
+  const x = g;
+  modal(
+    "Saved note versions",
+    '<div class="stack scroll" style="max-height:55vh">' +
+      noteVersions(x)
+        .map(
+          (v, i) =>
+            '<div class="card stack"><small style="white-space:pre-wrap;overflow-wrap:anywhere">' +
+            esc(v || "(blank)") +
+            "</small>" +
+            (i
+              ? btn("Restore this note", () => {
+                  if (g !== x) return;
+                  close();
+                  x.notes = v;
+                  if ($("#notes")) $("#notes").value = v;
+                  persist(x);
+                  panel();
+                })
+              : "<b>Current</b>") +
+            "</div>",
+        )
+        .join("") +
+      "</div>",
+  );
+}
+
 function friends() {
   const msg = "<small id=socialMsg role=status></small>";
   if (!cloud)
@@ -4363,7 +4691,8 @@ function friends() {
         logout,
     ) +
       row(
-        btn("Public matchmaking", lobby, "swords") +
+        btn("Cloud sync", cloudDialog, "cloud") +
+          btn("Public matchmaking", lobby, "swords") +
           btn("Communication", privacy),
       ) +
       row(
@@ -5439,7 +5768,9 @@ function backups() {
               [
                 JSON.stringify({
                   chesslab: 1,
-                  games: games.map(({ report, ...x }) => x),
+                  games: games.map(
+                    ({ report, libraryFields, libraryId, ...x }) => x,
+                  ),
                 }),
               ],
               { type: "application/json" },
@@ -5504,6 +5835,7 @@ function backups() {
               batch.push(x);
               known.add(id);
             }
+            for (const x of batch) privateSync?.localGame(x);
             await db.setMany(batch.map((x) => [x.id, x]));
             games.push(...batch);
             games.sort((a, b) => b.date - a.date);
