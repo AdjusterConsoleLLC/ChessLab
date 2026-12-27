@@ -979,3 +979,11 @@ button.bookControl:hover {
 .coachHome .tiny{white-space:normal}
 @media(max-width:1120px){.coachGrid{grid-template-columns:100%}.coachTiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.coachHome .card{padding:12px}.coachTiles{gap:6px}.coachFilters h2{width:100%}}
+
+/* Academy */
+.academy { overflow-wrap: anywhere; }
+.academy .row { flex-wrap: wrap; }
+.academy .row small { font-variant-numeric: tabular-nums; }
+#academyTime { font-variant-numeric: tabular-nums; font-size: 1.15em; }
+dialog .card progress { width: 100%; height: 7px; accent-color: #cd8057; }
+#bookPGN { width: 100%; min-height: 88px; resize: vertical; }

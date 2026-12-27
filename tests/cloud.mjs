@@ -117,10 +117,18 @@ try {
   await p.reload();
   await login(p, true);
   await click(p, "Training");
+  await click(p, "Repertoire tree");
+  await click(p, "PGN");
+  await p.fill("#bookPGN", "1. d4 d5 (1... Nf6 {Indian defence}) 2. c4 *");
+  await click(p, "Import PGN");
+  await click(p, "Training menu");
   await click(p, "Openings");
   await p.fill("#query", "Sicilian Defense");
   await p.locator('#explorer [title="Toggle repertoire"]').first().click();
-  await p.locator("#panel select").filter({hasText:"Black"}).selectOption({ label: "Black" });
+  await p
+    .locator("#panel select")
+    .filter({ hasText: "Black" })
+    .selectOption({ label: "Black" });
   await click(p, "Practice");
   await play(p, "b");
   await click(p, "Back to openings");
@@ -130,6 +138,7 @@ try {
     const c = JSON.parse(desktop.prefs()["prefs:Travel"]);
     return (
       c.sessions?.length === 1 &&
+      c.customPGN?.[0]?.branches?.[0]?.[1] === "Nf6" &&
       c.rep?.includes("Sicilian Defense") &&
       Object.keys(c.openingScores || {}).length === 1 &&
       desktop.games().length === 1

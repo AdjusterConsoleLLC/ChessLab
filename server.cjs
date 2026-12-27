@@ -55,6 +55,30 @@ module.exports = (components, secret, openBrowser) => {
     req.headers["x-chesslab-session"] === secret ? next() : res.sendStatus(403),
   );
   require("./google.cjs")(app, openBrowser);
+  app.get("/api/tablebase", async (req, res) => {
+    const fen = req.query.fen;
+    if (
+      typeof fen !== "string" ||
+      fen.length > 110 ||
+      !/^[prnbqkPRNBQK1-8/]+ [wb] - (-|[a-h][36]) [0-9]+ [0-9]+$/.test(fen) ||
+      (fen.split(" ")[0].match(/[a-z]/gi) || []).length > 7
+    )
+      return res.sendStatus(400);
+    try {
+      const response = await fetch(
+        "https://tablebase.lichess.ovh/standard?fen=" + encodeURIComponent(fen),
+        { signal: AbortSignal.timeout(7500) },
+      );
+      if (!response.ok) throw Error();
+      const { category, moves } = await response.json();
+      res.json({
+        category,
+        moves: moves.map(({ san, category }) => ({ san, category })),
+      });
+    } catch {
+      res.sendStatus(503);
+    }
+  });
   app.get("/api/components", (req, res) => res.json(components.status()));
   app.post("/api/components", (req, res) => {
     components.install(req.body.items);

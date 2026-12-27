@@ -23,7 +23,7 @@ Implemented for 1.8.0. The Windows release checks cover isolated upgrades from 1
 
 ### 1.9 · Personalized training
 
-Next proposed priorities are adaptive weekly sessions, tactical diagnosis and an interactive repertoire tree.
+Implemented for 1.9.0. The academy adds weekly timed sessions, tactical diagnosis, a position-based opening tree with annotated PGN, training impact comparisons and seven endgame topics. The academy fixtures and packaged desktop tests cover moves, alternative branches, timing, older reviews and first-attempt tracking. See the README for data coverage and limitations.
 
 | Rank | Priority | Initiative | Effort | Acceptance criteria |
 |---|---|---|---|---|
@@ -35,7 +35,7 @@ Next proposed priorities are adaptive weekly sessions, tactical diagnosis and an
 
 ### 2.0 · Competitive multiplayer
 
-Begin technical design for ranks 10 and 11 during 1.8. Complete both before expanding rated competition. Move them ahead of training if public match volume or unresolved disputes increase substantially.
+Next proposed priorities are authoritative rated play, relay connectivity and fair-play appeals. Complete both before expanding rated competition. Move them ahead of training if public match volume or unresolved disputes increase substantially.
 
 | Rank | Priority | Initiative | Effort | Acceptance criteria |
 |---|---|---|---|---|

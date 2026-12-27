@@ -1,3 +1,22 @@
+import {
+  key as positionKey,
+  diagnose,
+  weeklyPlan,
+  impact,
+  lessons,
+} from "./academy.js";
+import { ending, schools, solutions } from "./endings.js";
+import {
+  tree,
+  branchStats,
+  customLines,
+  makePGN,
+  readPGN,
+  exportPGN,
+  savedTree,
+  route,
+  departure,
+} from "./repertoire.js";
 import { budget, cached, duration } from "./workload.js";
 import { automatic, claim, canMate } from "./rules.js";
 import { choose, teaching, replay } from "./evidence.js";
@@ -611,6 +630,7 @@ function navigate(n) {
     )
   )
     return;
+  pauseAcademy();
   if (state === "live" && friend) resign();
   else if (state === "live") persist();
   leaveMatch();
@@ -658,7 +678,7 @@ function board() {
       !match?.recovery &&
       !following() &&
       !(live ? terminal() : c.isGameOver()) &&
-      (live || state === "study" || state === "drill");
+      (live || state === "study" || state === "drill" || state === "tree");
   if (enabled)
     for (let m of c.moves({ verbose: true })) {
       if (!dests.has(m.from)) dests.set(m.from, []);
@@ -1116,7 +1136,7 @@ function move(from, to, promotion) {
     });
     return;
   }
-  if (!["live", "drill", "study"].includes(state)) return;
+  if (!["live", "drill", "study", "tree"].includes(state)) return;
   if (
     state === "live" &&
     (paused || (friend && match?.lost) || c.turn() !== g.me)
@@ -1126,7 +1146,21 @@ function move(from, to, promotion) {
   }
   try {
     let m = c.move({ from, to, promotion });
-    if (state === "drill") return checkDrill(m);
+    if (state === "tree") {
+      board();
+      panel();
+      return;
+    }
+    if (state === "drill") {
+      if (
+        lesson.retryInfo &&
+        !lesson.mate &&
+        lesson.moves[0] !== m.san &&
+        !lesson.accept?.includes(m.san)
+      )
+        return checkAlternative(m);
+      return checkDrill(m);
+    }
     if (state === "study") {
       if (!branch) selectedId = ply;
       branch = true;
@@ -1740,6 +1774,12 @@ function analysis() {
     r = null;
   return (
     "<div class=stack>" +
+    (c.board().flat().filter(Boolean).length <= 7
+      ? row(
+          "<small>Engine only</small>" +
+            btn("Check tablebase", tableCheck, "", "tiny"),
+        )
+      : "") +
     row(
       "<b>Stockfish 19 Lite</b>" +
         sp +
@@ -1784,6 +1824,9 @@ function analysis() {
                 idea(position(g, ply - 1).fen(), r.best),
         ) +
         "</p></div>"
+      : "") +
+    (r?.motif && lessons[r.motif] && r.loss >= 5
+      ? "<small>" + esc(r.motif + " · " + lessons[r.motif]) + "</small>"
       : "") +
     (variations.length
       ? variations
@@ -1986,6 +2029,7 @@ function report() {
 function studyPanel() {
   return (
     sharedPanel() +
+    gameDeparture() +
     rematchPanel() +
     (g.confirmed
       ? "<small>Rated · " + esc(g.pool) + " · Result confirmed</small>"
@@ -2189,6 +2233,10 @@ async function reviewRows(x, active, update, background = false) {
         p.history(),
       ),
       side: m.color,
+      motif: diagnose(m.before, before[0].line),
+      accepted: before
+        .filter((x) => before[0].score - x.score <= 20)
+        .map((x) => x.line[0]),
     });
     before = after;
   }
@@ -2247,6 +2295,8 @@ function outcome(x) {
       : -1;
 }
 function weakness(r) {
+  if (r.motif && r.motif !== "General calculation" && !r.best.includes("#"))
+    return r.motif;
   return r.best.includes("#")
     ? "checkmate"
     : r.best.includes("+")
@@ -2756,6 +2806,11 @@ function coachPage() {
       (v) => (coachSource = v),
     ) +
     "</div>" +
+    row(
+      btn("Training impact", progressReport, "chart-column", "tiny") +
+        btn("Tactical diagnosis", diagnosisReport, "scan", "tiny"),
+      "wrap",
+    ) +
     "<div class=coachTiles>" +
     [
       [
@@ -3566,7 +3621,937 @@ async function openURL() {
 let topic = "Plan",
   query = "",
   rep = false;
+let treeGraph,
+  treeLoading = false,
+  treeStats = [],
+  treeError = "",
+  treeOnly = false;
+const bookmarks = () => lines.filter((x) => cfg.rep?.includes(x.name));
+const repertoire = () => [...bookmarks(), ...customLines(cfg.customPGN)];
+let lastBookKey, bookMap;
+function bookRoutes() {
+  const id = JSON.stringify([
+    lines.length,
+    cfg.rep,
+    (cfg.customPGN || []).map((x) => x.id),
+  ]);
+  if (id !== lastBookKey) {
+    bookMap = savedTree(repertoire());
+    lastBookKey = id;
+  }
+  return bookMap;
+}
+function openTree(moves = []) {
+  topic = "Tree";
+  view = "Training";
+  state = "tree";
+  lesson = null;
+  g = {};
+  ori = color(repertoireSide);
+  c = new Chess();
+  for (const m of moves) c.move(m);
+  render();
+  if (!treeLoading) loadTree();
+}
+async function loadTree() {
+  treeLoading = true;
+  treeError = "";
+  treeStats = [];
+  try {
+    if (!treeGraph) {
+      const data = await (await fetch("positions.json")).json();
+      treeGraph = tree(data.positions, data.paths, lines);
+    }
+    const records = [];
+    for (const x of games) {
+      if (!playable(x) || (x.start && x.start !== start)) continue;
+      try {
+        records.push([x, route(x.moves, 40)]);
+      } catch {}
+      if (records.length % 16 === 0) await new Promise((r) => setTimeout(r, 1));
+    }
+    treeStats = records;
+  } catch (err) {
+    treeError = "Could not load the position index.";
+  } finally {
+    treeLoading = false;
+    if (state === "tree") panel();
+  }
+}
+function savePGN(source) {
+  const list = readPGN(source);
+  cfg.customPGN ??= [];
+  for (const e of list)
+    if (!cfg.customPGN.some((x) => x.source === e.source))
+      cfg.customPGN.push({ ...e, id: uid() });
+  save();
+  close();
+  panel();
+  notice(list.length + " PGN records read");
+}
+function repertoireFiles() {
+  const entries = cfg.customPGN || [];
+  modal(
+    "Repertoire PGN",
+    "<small>Paste a standard opening PGN, including comments and variations, or open a file. Export includes bookmarked lines.</small>" +
+      '<textarea id=bookPGN rows=4 placeholder="1. e4 e5 (1... c5) 2. Nf3 *"></textarea>' +
+      '<input type=file accept=".pgn,.txt" ' +
+      act(async (el) => {
+        if (el.files[0]) $("#bookPGN").value = await el.files[0].text();
+      }, "onchange") +
+      ">" +
+      row(
+        btn(
+          "Import PGN",
+          () => savePGN($("#bookPGN").value),
+          "upload",
+          "primary",
+        ) +
+          btn(
+            "Export PGN",
+            () => {
+              const text = exportPGN(entries, bookmarks());
+              if (!text) return notice("Bookmark or save a line first");
+              const a = document.createElement("a");
+              a.href = URL.createObjectURL(
+                new Blob([text], { type: "application/x-chess-pgn" }),
+              );
+              a.download = "ChessLab-repertoire.pgn";
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+            },
+            "download",
+          ),
+        "wrap",
+      ) +
+      '<div class="stack scroll" style="max-height:32vh">' +
+      entries
+        .map(
+          (e) =>
+            '<div class="card stack"><small>' +
+            esc(e.name + " · " + e.moves.join(" ")) +
+            "</small>" +
+            row(
+              btn(
+                "View PGN",
+                () => ($("#bookPGN").value = e.source),
+                "",
+                "tiny",
+              ) +
+                btn(
+                  "Open",
+                  () => {
+                    close();
+                    openTree(e.moves);
+                  },
+                  "",
+                  "tiny",
+                ) +
+                btn(
+                  "Remove",
+                  () => {
+                    if (confirm("Remove this custom PGN and its variations?")) {
+                      cfg.customPGN = entries.filter((x) => x.id !== e.id);
+                      save();
+                      repertoireFiles();
+                      panel();
+                    }
+                  },
+                  "",
+                  "tiny",
+                ),
+              "wrap",
+            ) +
+            "</div>",
+        )
+        .join("") +
+      "</div>",
+  );
+}
+function branchChoices(l) {
+  const k = positionKey(c.fen()),
+    mine = bookRoutes().get(k) || new Map(),
+    catalog = treeGraph?.get(k) || new Map();
+  return [...new Set([...mine.keys(), ...(!l.treeOnly ? catalog.keys() : [])])];
+}
+function prepareBranch(l) {
+  const choices = branchChoices(l);
+  l.accept = choices;
+  l.moves = choices.length ? [choices[0]] : [];
+}
+function treePanel() {
+  const k = positionKey(c.fen()),
+    saved = bookRoutes(),
+    mine = saved.get(k) || new Map(),
+    hist = c.history(),
+    dev = departure(route(hist), hist, saved);
+  const stats = branchStats(treeStats, k),
+    catalog = treeGraph?.get(k) || new Map();
+  const choices = [
+    ...new Set([...mine.keys(), ...catalog.keys(), ...stats.keys()]),
+  ]
+    .filter((s) => !treeOnly || mine.has(s))
+    .sort(
+      (a, b) =>
+        Number(mine.has(b)) - Number(mine.has(a)) ||
+        (stats.get(b)?.total || 0) - (stats.get(a)?.total || 0) ||
+        (catalog.get(b)?.count || 0) - (catalog.get(a)?.count || 0),
+    );
+  const train = (side) => {
+    const options = [
+      ...new Set([...mine.keys(), ...(!treeOnly ? catalog.keys() : [])]),
+    ].filter((s) => {
+      if (c.turn() === side) return true;
+      const k = positionKey(new Chess(c.fen()).move(s).after);
+      return saved.get(k)?.size || (!treeOnly && treeGraph?.get(k)?.size);
+    });
+    if (!options.length)
+      return notice("Go back one move or include all branches.");
+    const moves = [pickOne(options)],
+      p = new Chess(c.fen());
+    if (side !== p.turn()) p.move(moves[0]);
+    const back = c.history();
+    drill("Tree practice · " + color(side), p.fen(), moves, true);
+    lesson.treePath = back;
+    lesson.treeOnly = treeOnly;
+    lesson.feedback =
+      "Play a " +
+      (treeOnly ? "saved" : "catalog or saved") +
+      " move. Replies are randomized.";
+    prepareBranch(lesson);
+    panel();
+  };
+  return (
+    '<div class="stack academy"><h3>Repertoire tree</h3>' +
+    row(
+      btn("Training menu", training, "arrow-left", "tiny") +
+        btn("PGN", repertoireFiles, "file-text", "tiny") +
+        btn(
+          treeOnly ? "Show all" : "Saved only",
+          () => {
+            treeOnly = !treeOnly;
+            panel();
+          },
+          "",
+          "tiny",
+        ),
+      "wrap",
+    ) +
+    row(
+      btn(
+        "Start",
+        () => {
+          c.reset();
+          board();
+          panel();
+        },
+        "",
+        "tiny",
+      ) +
+        btn(
+          "Back",
+          () => {
+            c.undo();
+            board();
+            panel();
+          },
+          "undo",
+          "tiny",
+        ) +
+        (hist.length
+          ? btn(
+              "Save line",
+              () =>
+                modal(
+                  "Save line",
+                  "<p>" +
+                    esc(hist.join(" ")) +
+                    "</p>" +
+                    field("bookNote", "", "Annotation for this position") +
+                    btn(
+                      "Save to repertoire",
+                      () => savePGN(makePGN(hist, $("#bookNote").value)),
+                      "bookmark",
+                      "primary",
+                    ),
+                ),
+              "bookmark",
+              "tiny",
+            )
+          : ""),
+      "wrap",
+    ) +
+    "<b>" +
+    esc(hist.join(" ") || "Starting position") +
+    "</b>" +
+    (dev
+      ? '<div class="card"><b>First departure · ' +
+        esc(dev.played) +
+        "</b><p>Saved moves · " +
+        esc(dev.expected.join(", ")) +
+        "</p>" +
+        btn(
+          "Go to departure",
+          () => {
+            while (c.history().length > dev.i) c.undo();
+            board();
+            panel();
+          },
+          "",
+          "tiny",
+        ) +
+        "</div>"
+      : "") +
+    row(
+      btn("Train White", () => train("w"), "", "tiny") +
+        btn("Train Black", () => train("b"), "", "tiny"),
+      "wrap",
+    ) +
+    "<small>Move on the board or choose a branch. ★ saved · Your wins / draws / losses across move orders, first 40 plies. " +
+    esc(
+      treeError ||
+        (treeLoading
+          ? "Indexing games…"
+          : treeStats.length + " games indexed."),
+    ) +
+    "</small>" +
+    (choices
+      .map((s) => {
+        const x = stats.get(s);
+        return row(
+          btn(
+            esc((mine.has(s) ? "★ " : "") + s),
+            () => {
+              c.move(s);
+              board();
+              panel();
+            },
+            "",
+            mine.has(s) ? "primary tiny" : "tiny",
+          ) +
+            sp +
+            "<small>" +
+            (x
+              ? [x.wins, x.draws, x.losses].join(" / ") +
+                " · " +
+                x.total +
+                " games"
+              : "0 games") +
+            "</small>",
+        );
+      })
+      .join("") ||
+      "<small>No matching branches. Play a move to extend the tree.</small>") +
+    "</div>"
+  );
+}
+function gameDeparture() {
+  if (
+    branch ||
+    g.start !== start ||
+    !g.moves?.length ||
+    (!cfg.rep?.length && !cfg.customPGN?.length)
+  )
+    return "";
+  const map = bookRoutes();
+  if (!map.size) return "";
+  const dev = departure(route(g.moves), g.moves, map, g.me);
+  return dev
+    ? '<div class="card stack"><b>First repertoire departure · ' +
+        esc(dev.played) +
+        "</b><small>Saved · " +
+        esc(dev.expected.join(" ")) +
+        "</small>" +
+        btn("Compare opening", () => jump(dev.i), "", "tiny") +
+        "</div>"
+    : "";
+}
+
+let schoolColor = "w",
+  lastEnding = -1;
+function endSchool() {
+  modal(
+    "Endgame school",
+    "<small>First find a move, then play the position out against a bot. Starter positions use offline tablebase results. Practice play uses Stockfish.</small>" +
+      select(
+        ["White", "Black"],
+        schoolColor === "w" ? "White" : "Black",
+        (s) => (schoolColor = s === "White" ? "w" : "b"),
+      ) +
+      '<div class="stack scroll" style="max-height:54vh">' +
+      Object.entries(schools)
+        .map(
+          ([name, [tip]]) =>
+            '<div class="card stack"><b>' +
+            name +
+            "</b><small>" +
+            esc(tip) +
+            "</small>" +
+            btn(
+              "Practice " + name,
+              () => schoolDrill(name, schoolColor),
+              "play",
+              "tiny",
+            ) +
+            "</div>",
+        )
+        .join("") +
+      "</div>" +
+      btn(
+        "Random exam",
+        () =>
+          schoolDrill(pickOne(Object.keys(schools)), pickOne(["w", "b"]), true),
+        "shuffle",
+        "primary",
+      ),
+  );
+}
+async function schoolDrill(name, side, exam = false) {
+  const data = await (await fetch("ending-answers.json")).json();
+  const choices = Array.from({ length: 6 }, (_, i) =>
+    ending(name, side, i),
+  ).filter((x) => x.fen !== lastEnding);
+  const { tip, fen } = pickOne(choices);
+  const { moves, category } = data[fen];
+  let options = [...moves];
+  if (name === "Finish the mate")
+    options = options.filter((m) => m.endsWith("#"));
+  if (name === "Pawn races") options = options.filter((m) => /^[a-h]/.test(m));
+  if (name === "Key squares") {
+    const p = new Chess(fen),
+      pawn = p.findPiece({ type: "p", color: side })[0];
+    options = options.filter(
+      (s) =>
+        s.startsWith("K") &&
+        Math.abs(s.charCodeAt(1) - pawn.charCodeAt(0)) <= 1 &&
+        +s[2] === +pawn[1] + (side === "w" ? 2 : -2),
+    );
+  }
+  if (name === "Philidor")
+    options.sort(
+      (a, b) =>
+        Number(b.startsWith("R") && b[2] === (side === "w" ? "3" : "6")) -
+        Number(a.startsWith("R") && a[2] === (side === "w" ? "3" : "6")),
+    );
+  if (!options.length) throw Error("No verified exercise available.");
+  lastEnding = fen;
+  close();
+  drill(name, fen, [options[0]]);
+  lesson.accept = options;
+  lesson.school = { tip, side, exam, accept: options };
+  lesson.feedback =
+    (name === "Finish the mate"
+      ? "Deliver mate in one."
+      : name === "Pawn races"
+        ? "Advance a pawn while keeping the win."
+        : name === "Key squares"
+          ? "Move your king to a winning key square."
+          : category === "win"
+            ? "Keep the win."
+            : "Hold the draw.") + (exam ? "" : " " + tip);
+  panel();
+}
+function schoolTools(l) {
+  return (
+    '<div class="card stack"><b>Verified · offline tablebase</b>' +
+    (l.done
+      ? "<p>" +
+        esc(l.school.tip) +
+        "</p><small>Accepted · " +
+        esc(l.accept.join(", ")) +
+        "</small>" +
+        btn(
+          "Next ending",
+          () =>
+            schoolDrill(
+              l.school.exam ? pickOne(Object.keys(schools)) : l.name,
+              l.school.exam ? pickOne(["w", "b"]) : l.school.side,
+              l.school.exam,
+            ),
+          "shuffle",
+          "primary",
+        )
+      : "") +
+    btn(
+      "Play it out",
+      () => {
+        friend = false;
+        lesson = null;
+        begin(game(l.start, [], l.school.side));
+      },
+      "play",
+    ) +
+    btn("Endgame school", endSchool, "graduation-cap", "tiny") +
+    "</div>"
+  );
+}
+function tableCheck() {
+  const fen = c.fen();
+  modal(
+    "Check tablebase",
+    "<p>Send only this position to the public Lichess tablebase service? An internet connection is required. Until verified, evaluations are engine estimates.</p>" +
+      btn(
+        "Check this position",
+        async () => {
+          modal("Checking tablebase", "Looking up the position…");
+          const gate = dialog.firstElementChild;
+          let result;
+          try {
+            const res = await fetch(
+              "/api/tablebase?fen=" + encodeURIComponent(fen),
+              { signal: AbortSignal.timeout(9000) },
+            );
+            if (!res.ok) throw Error();
+            const answer = await res.json(),
+              good = solutions(new Chess(fen), answer);
+            if (
+              !good.length ||
+              !["win", "draw", "loss"].includes(answer.category)
+            )
+              throw Error();
+            result =
+              "<b>Tablebase · " +
+              esc(answer.category) +
+              " for " +
+              color(new Chess(fen).turn()) +
+              "</b><p>Moves preserving the result · " +
+              esc(good.join(", ")) +
+              "</p>";
+          } catch {
+            result =
+              "Engine only · tablebase unavailable or position outside coverage.";
+          }
+          if (
+            dialog.open &&
+            gate === dialog.firstElementChild &&
+            fen === c.fen()
+          )
+            modal("Endgame result", result);
+        },
+        "cloud",
+        "primary",
+      ),
+  );
+}
+
+async function diagnosisReport() {
+  const selected = coachHistoryData(
+    games.filter(
+      (x) =>
+        playable(x) &&
+        (coachSource === "All games" || gameSource(x) === coachSource),
+    ),
+    coachRange,
+  ).now.list;
+  modal("Tactical diagnosis", "Inspecting your reviewed moves…");
+  const gate = dialog.firstElementChild,
+    groups = new Map();
+  for (const [j, x] of selected.entries()) {
+    if (!x.report?.length) continue;
+    let p,
+      n = 0;
+    for (const [i, r] of x.report.entries()) {
+      if (
+        r?.side !== x.me ||
+        !Number.isFinite(r.loss) ||
+        r.loss < 5 ||
+        i < (x.base || 0)
+      )
+        continue;
+      let name = r.motif;
+      if (!name) {
+        try {
+          p ??= new Chess(x.start);
+          while (n < i) p.move(x.moves[n++]);
+          name = diagnose(p.fen(), r.line);
+        } catch {
+          name = "General calculation";
+        }
+      }
+      if (!Object.hasOwn(lessons, name)) name = "General calculation";
+      if (!groups.has(name))
+        groups.set(name, { name, cases: [], ids: new Set() });
+      const group = groups.get(name);
+      group.cases.push({ x, i, r });
+      group.ids.add(x.id);
+    }
+    if (j % 8 === 0) {
+      await new Promise((r) => setTimeout(r, 1));
+      if (!dialog.open || gate !== dialog.firstElementChild) return;
+    }
+  }
+  const cards = [...groups.values()].sort((a, b) => b.ids.size - a.ids.size);
+  modal(
+    "Tactical diagnosis",
+    "<small>Patterns in Stockfish alternatives to your costly moves. A pattern suggests a practice topic, not a proven cause. Unclear lines go to general calculation.</small>" +
+      '<div class="stack scroll" style="max-height:55vh">' +
+      (cards
+        .map(
+          (t) =>
+            '<section class="card stack"><b>' +
+            esc(t.name) +
+            " · " +
+            t.cases.length +
+            " positions across " +
+            t.ids.size +
+            " games</b><small>" +
+            esc(lessons[t.name]) +
+            "</small>" +
+            row(
+              btn("Inspect", () => showCases(t), "search", "tiny") +
+                btn(
+                  "Train " + t.name,
+                  () => {
+                    close();
+                    practiceCases(t);
+                  },
+                  "play",
+                  "tiny",
+                ),
+              "wrap",
+            ) +
+            "</section>",
+        )
+        .join("") ||
+        "<p>No costly moves found in this selection. Review games to populate this list.</p>") +
+      "</div>",
+  );
+}
+function schedule() {
+  const a = mistakes(),
+    step = chooseStep(a, weakness, cfg.sessions);
+  const upcoming = dueLines("w").length + dueLines("b").length;
+  const days = weeklyPlan(
+    cfg.academyMinutes || 10,
+    cfg.sessions,
+    step.focus,
+    step.due,
+    upcoming,
+    Date.now(),
+    cfg.academySince,
+  );
+  return days;
+}
+function weeklyMenu() {
+  const duration = cfg.academyMinutes || 10;
+  const days = schedule(),
+    current = cfg.timed;
+  const summary = days
+    .map(
+      (d, i) =>
+        '<div class="card stack"><b>' +
+        esc(
+          i === 0
+            ? "Today" + (d.missed ? " · missed work carried forward" : "")
+            : new Date(d.date).toLocaleDateString(undefined, {
+                weekday: "long",
+                day: "numeric",
+                month: "short",
+              }),
+        ) +
+        "</b>" +
+        d.parts
+          .map(
+            (b) =>
+              "<small><strong>" +
+              b.minutes +
+              " min · " +
+              esc(b.mode) +
+              "</strong> — " +
+              esc(b.reason) +
+              "</small>",
+          )
+          .join("") +
+        "</div>",
+    )
+    .join("");
+  modal(
+    "Weekly academy",
+    "<small>Unfinished days roll forward. The plan adapts to mistakes, saved openings and new drills. The timer includes thinking time. Finish the current position when time expires.</small>" +
+      (current
+        ? row(
+            btn("Resume session", academyNext, "play", "primary") +
+              btn("End session", finishAcademy, "", "tiny"),
+            "wrap",
+          )
+        : row(
+            select(["10 min", "20 min", "30 min"], duration + " min", (v) => {
+              cfg.academyMinutes = parseInt(v);
+              saveLocal();
+              weeklyMenu();
+            }) +
+              btn(
+                "Start session",
+                () => {
+                  cfg.academySince ??= Date.now();
+                  cfg.timed = {
+                    ...days[0],
+                    started: Date.now(),
+                    spent: 0,
+                    solved: 0,
+                  };
+                  save();
+                  academyNext();
+                },
+                "play",
+                "primary",
+              ),
+            "wrap",
+          )) +
+      '<div class="stack scroll" style="max-height:50vh">' +
+      summary +
+      "</div>",
+  );
+}
+function sessionPart(t) {
+  let remaining = t.spent + (t.tick ? Date.now() - t.tick : 0);
+  for (const b of t.parts) {
+    remaining -= b.minutes * 60000;
+    if (remaining < 0) return b;
+  }
+}
+function pauseAcademy() {
+  const t = cfg.timed;
+  if (t?.tick) {
+    t.spent += Math.max(0, Date.now() - t.tick);
+    delete t.tick;
+    saveLocal();
+  }
+}
+if (cfg.timed) delete cfg.timed.tick;
+window.addEventListener("pagehide", pauseAcademy);
+function finishAcademy() {
+  const t = cfg.timed;
+  if (!t) return;
+  pauseAcademy();
+  delete cfg.timed;
+  saveLocal();
+  training();
+  modal(
+    "Session summary",
+    "<b>" +
+      t.solved +
+      " completed · " +
+      Math.round(t.spent / 60000) +
+      " min</b><p>Check My coach for results on new positions and subsequent games.</p>" +
+      btn(
+        "View progress",
+        () => {
+          close();
+          progressReport();
+        },
+        "chart-column",
+        "primary",
+      ),
+  );
+}
+async function academyNext() {
+  pauseAcademy();
+  const t = cfg.timed,
+    b = sessionPart(t);
+  if (!b) return finishAcademy();
+  const previous = lesson;
+  const list = mistakes().filter((r) => !r.due || r.due <= Date.now());
+  const step = chooseStep(list, weakness, cfg.sessions);
+  const opening = [
+    ...dueLines("w").map((a) => ({ ...a, side: "w" })),
+    ...dueLines("b").map((a) => ({ ...a, side: "b" })),
+  ];
+  close();
+  if (b.mode === "Review" && step.retry) retry(step.retry.x, step.retry.i);
+  else if (b.mode === "Openings" && opening.length)
+    startLine(opening[0].x, opening[0].side);
+  else if (b.mode === "Endgame")
+    await schoolDrill(pickOne(Object.keys(schools)), pickOne(["w", "b"]));
+  else
+    await generateLesson(
+      ["Review", "Openings"].includes(b.mode) ? step.mode : b.mode,
+    );
+  if (!lesson || lesson === previous || cfg.timed !== t) return;
+  t.tick = Date.now();
+  lesson.timed = b;
+  saveLocal();
+  panel();
+}
+function academyTime() {
+  const t = cfg.timed;
+  if (!t) return "";
+  const ms =
+    t.parts.reduce((sum, p) => sum + p.minutes * 60000, 0) -
+    t.spent -
+    (t.tick ? Date.now() - t.tick : 0);
+  return ms <= 0
+    ? "Time reached · finish this position"
+    : Math.floor(ms / 60000) +
+        ":" +
+        String(Math.floor((ms % 60000) / 1000)).padStart(2, "0") +
+        " remaining";
+}
+setInterval(() => {
+  if (cfg.timed?.tick && (!lesson?.timed || view !== "Training"))
+    pauseAcademy();
+  if ($("#academyTime")) $("#academyTime").textContent = academyTime();
+}, 1000);
+function sessionTools(l) {
+  return (
+    '<div class="card stack"><b id=academyTime>' +
+    academyTime() +
+    "</b><small>" +
+    esc(l.timed.reason) +
+    "</small>" +
+    (l.done
+      ? btn(
+          sessionPart(cfg.timed) ? "Next exercise" : "Finish session",
+          academyNext,
+          "arrow-right",
+          "primary",
+        )
+      : "") +
+    row(
+      btn(
+        "Pause session",
+        () => {
+          pauseAcademy();
+          training();
+        },
+        "pause",
+        "tiny",
+      ) + btn("End session", finishAcademy, "", "tiny"),
+      "wrap",
+    ) +
+    "</div>"
+  );
+}
+function timeGroup(x) {
+  const t = String(x.time || "").trim();
+  if (x.pool) return x.pool;
+  if (/^\d+\+\d+$/.test(t))
+    return poolName(+t.split("+")[0] / 60 + " + " + t.split("+")[1]);
+  if (/^\d+\//.test(t)) return "Daily";
+  return /^(bullet|blitz|rapid|daily|classical|unlimited)$/i.test(t)
+    ? t[0].toUpperCase() + t.slice(1).toLowerCase()
+    : /^\d/.test(t)
+      ? poolName(t)
+      : "Unknown";
+}
+let impactSource = "Human",
+  impactPool = "All clocks",
+  impactDate = 0;
+function progressReport() {
+  const sessions = cfg.sessions || [];
+  const anchors = [
+    ...new Set(
+      [
+        cfg.academySince,
+        ...sessions.filter((x) => x.academy).map((x) => x.academy),
+      ].filter(Number.isFinite),
+    ),
+  ];
+  const startAt = impactDate || anchors[0] || sessions[0]?.date;
+  const selected = games.filter(
+    (x) =>
+      (impactSource === "Human" ? x.bot == null : x.bot != null) &&
+      (impactPool === "All clocks" || timeGroup(x) === impactPool),
+  );
+  const [before, after] = impact(selected, sessions, startAt);
+  const chart = (name, m) =>
+    '<div class="card stack"><b>' +
+    name +
+    "</b><small>" +
+    esc(
+      new Date(m.from).toLocaleDateString() +
+        " – " +
+        new Date(m.to).toLocaleDateString(),
+    ) +
+    "</small><strong>" +
+    (m.rate ?? "—") +
+    " errors per 100 moves</strong><small>" +
+    m.errors +
+    " errors · " +
+    m.positions +
+    " decisions · " +
+    m.reviewed +
+    "/" +
+    m.total +
+    ' games reviewed</small><progress max="100" value="' +
+    (m.rate || 0) +
+    '"></progress><small>First try · ' +
+    m.first +
+    "/" +
+    m.drills +
+    " drills<br>New positions · " +
+    m.clean +
+    "/" +
+    m.fresh +
+    " first try</small></div>";
+  modal(
+    "Training impact",
+    row(
+      select(["Human", "Bots"], impactSource, (v) => {
+        impactSource = v;
+        progressReport();
+      }) +
+        select(
+          [
+            "All clocks",
+            "Bullet",
+            "Blitz",
+            "Rapid",
+            "Classical",
+            "Daily",
+            "Unlimited",
+            "Unknown",
+          ],
+          impactPool,
+          (v) => {
+            impactPool = v;
+            progressReport();
+          },
+        ),
+      "wrap",
+    ) +
+      (anchors.length > 1
+        ? select(
+            anchors.map(
+              (d, i) =>
+                "Session " + (i + 1) + " · " + new Date(d).toLocaleDateString(),
+            ),
+            "Session " +
+              (anchors.indexOf(startAt) + 1) +
+              " · " +
+              new Date(startAt).toLocaleDateString(),
+            (v) => {
+              impactDate = anchors[Number(v.split(" ")[1]) - 1];
+              progressReport();
+            },
+          )
+        : "") +
+      (before
+        ? "<small>Equal periods up to 28 days around " +
+          esc(new Date(startAt).toLocaleString()) +
+          ". Game filters apply to games only. Drills use up to 365 saved completions.</small>" +
+          chart("Before training", before) +
+          chart("After training", after) +
+          (Math.min(before.positions, after.positions) < 50 ||
+          Math.min(before.reviewed, after.reviewed) < 3
+            ? "<b>Insufficient game data · review at least three games and 50 moves per period.</b>"
+            : "<b>Change · " +
+              (after.rate - before.rate).toFixed(1) +
+              " errors per 100 moves</b>") +
+          (Math.min(before.fresh, after.fresh) < 5
+            ? "<small>Insufficient new drills for comparison · five needed per period.</small>"
+            : "<small>First-try change on new drills · " +
+              Math.round(
+                100 * (after.clean / after.fresh - before.clean / before.fresh),
+              ) +
+              " percentage points</small>")
+        : "<p>Complete a drill or start a weekly session to establish a comparison date.</p>") +
+      "<small>Results are descriptive. Opponent strength and review coverage can affect them. Human includes imports without a bot label.</small>",
+  );
+}
+
 function training() {
+  pauseAcademy();
   topic = "Plan";
   state = "train";
   lesson = null;
@@ -3577,6 +4562,7 @@ function training() {
   render();
 }
 function trainingPanel() {
+  if (state === "tree") return treePanel();
   if (lesson)
     return (
       "<h2>" +
@@ -3586,38 +4572,51 @@ function trainingPanel() {
       " to move</p><p>" +
       esc(lesson.feedback) +
       "</p>" +
-      (!lesson.done
-        ? btn(
-            "Hint",
-            () => {
-              assist(lesson);
-              lesson.feedback = idea(c.fen(), lesson.moves[0]);
-              panel();
-              arrow(
-                c
-                  .moves({ verbose: true })
-                  .find((m) => m.san === lesson.moves[0]).lan,
-              );
-            },
-            "lightbulb",
-          )
-        : btn("Analyze position", () =>
-            study({
-              start: lesson.start,
-              moves: c.history(),
-              white: "White",
-              black: "Black",
-            }),
-          )) +
-      (lesson.pattern
-        ? patternTools(lesson)
-        : lesson.line
-          ? lineActions(lesson)
-          : lesson.guided
-            ? guidedTools(lesson)
-            : lesson.generated
-              ? lessonTools(lesson)
-              : "") +
+      (state === "checking"
+        ? ""
+        : !lesson.done
+          ? btn(
+              "Hint",
+              () => {
+                assist(lesson);
+                lesson.feedback = idea(c.fen(), lesson.moves[0]);
+                panel();
+                arrow(
+                  c
+                    .moves({ verbose: true })
+                    .find((m) => m.san === lesson.moves[0]).lan,
+                );
+              },
+              "lightbulb",
+            )
+          : btn("Analyze position", () =>
+              study({
+                start: lesson.start,
+                moves: c.history(),
+                white: "White",
+                black: "Black",
+              }),
+            )) +
+      (lesson.motif && lesson.done
+        ? "<small>" +
+          esc(lesson.motif + " · " + lessons[lesson.motif]) +
+          "</small>"
+        : "") +
+      (lesson.timed
+        ? sessionTools(lesson)
+        : lesson.school
+          ? schoolTools(lesson)
+          : lesson.treePath
+            ? btn("Return to tree", () => openTree(lesson.treePath))
+            : lesson.pattern
+              ? patternTools(lesson)
+              : lesson.line
+                ? lineActions(lesson)
+                : lesson.guided
+                  ? guidedTools(lesson)
+                  : lesson.generated
+                    ? lessonTools(lesson)
+                    : "") +
       btn("Training menu", training, "arrow-left")
     );
   return (
@@ -3627,7 +4626,8 @@ function trainingPanel() {
       if (v === "Openings") explore();
     }) +
     (topic === "Openings"
-      ? field("query", query, "Opening, ECO or moves") +
+      ? btn("Repertoire tree", () => openTree(), "network", "tiny") +
+        field("query", query, "Opening, ECO or moves") +
         select(
           ["All lines", "Named", "Transpositions", "Stockfish"],
           lineKind,
@@ -3792,6 +4792,7 @@ async function guidedNext() {
         saved.gameId ? { x, i: saved.i } : undefined,
       );
       lesson.failed = saved.assisted;
+      lesson.accept = saved.accept;
       lesson.solution = saved.moves;
       lesson.guided = true;
       panel();
@@ -3819,6 +4820,7 @@ async function guidedNext() {
     name: lesson.name,
     fen: lesson.start,
     moves: [...lesson.solution],
+    accept: lesson.accept,
     mate: lesson.mate,
     auto: lesson.auto,
     gameId: lesson.retryInfo ? gameKey(lesson.retryInfo.x) : undefined,
@@ -3881,6 +4883,12 @@ function plan() {
   ].slice(0, 5);
   return (
     "<h2>Your training plan</h2>" +
+    row(
+      btn("Weekly academy", weeklyMenu, "calendar", "primary") +
+        btn("Endgame school", endSchool, "graduation-cap", "tiny") +
+        btn("Repertoire tree", () => openTree(), "network", "tiny"),
+      "wrap",
+    ) +
     guidedCard() +
     "<p>" +
     a.filter((r) => r.streak >= 2).length +
@@ -3991,6 +4999,8 @@ function retry(x, i) {
       i,
     },
   );
+  lesson.accept = x.report[i].accepted;
+  lesson.motif = x.report[i].motif || diagnose(p.fen(), x.report[i].line);
 }
 function drill(name, fen, moves, auto = false, mate = false, retryInfo) {
   leaveMatch();
@@ -4011,9 +5021,42 @@ function drill(name, fen, moves, auto = false, mate = false, retryInfo) {
   if (mate) lesson.moves = c.moves().filter((s) => s.endsWith("#"));
   render();
 }
+async function checkAlternative(m) {
+  const l = lesson;
+  state = "checking";
+  board();
+  l.feedback = "Checking the alternative with Stockfish…";
+  panel();
+  try {
+    const best = (await quickLines(m.before))[0];
+    if (l !== lesson || state !== "checking") return;
+    const after = c.isGameOver() ? null : (await quickLines(m.after))[0];
+    if (l !== lesson || state !== "checking") return;
+    const value = c.isCheckmate()
+      ? 10000
+      : c.isGameOver()
+        ? 0
+        : after?.score == null
+          ? null
+          : -after.score;
+    if (!best || value == null) throw Error();
+    if (best.line[0] === m.san || value >= best.score - 20) l.accept = [m.san];
+    state = "drill";
+    checkDrill(m);
+  } catch {
+    if (l !== lesson || state !== "checking") return;
+    c.undo();
+    state = "drill";
+    l.feedback = "Could not verify the alternative. Try again.";
+    board();
+    panel();
+  }
+}
 function checkDrill(m) {
   let l = lesson,
-    correct = l.mate ? c.isCheckmate() : l.moves[0] === m.san;
+    correct = l.mate
+      ? c.isCheckmate()
+      : l.moves[0] === m.san || l.accept?.includes(m.san);
   if (!correct) {
     c.undo();
     assist(l);
@@ -4021,9 +5064,19 @@ function checkDrill(m) {
       "Try again. " +
       (l.mate ? "Find a forcing check." : idea(c.fen(), l.moves[0]));
   } else {
+    l.accept = undefined;
+    if (l.school) l.accept = l.school.accept;
     l.moves.shift();
     l.feedback = idea(m.before, m.san);
-    if (l.auto && l.moves.length) c.move(l.moves.shift());
+    if (l.treePath) {
+      const replies = branchChoices(l);
+      if (replies.length && !c.isGameOver()) {
+        const reply = pickOne(replies);
+        c.move(reply);
+        l.feedback += " Reply · " + reply;
+        if (c.history().length < 24 && !c.isGameOver()) prepareBranch(l);
+      }
+    } else if (l.auto && l.moves.length) c.move(l.moves.shift());
     if (l.mate || !l.moves.length) {
       l.done = true;
       if (l.fromReview) {
@@ -4032,11 +5085,26 @@ function checkDrill(m) {
       }
       if (l.line) completeLine(l);
       if (l.guided) delete cfg.guided;
+      if (l.timed && cfg.timed) {
+        cfg.timed.solved++;
+        pauseAcademy();
+        cfg.timed.tick = Date.now();
+      }
+      const pos = positionKey(l.start);
       cfg.sessions = [
         ...(cfg.sessions || []),
         {
           date: Date.now(),
           first: !l.failed,
+          position: pos,
+          fresh:
+            !l.retryInfo &&
+            !l.line &&
+            !l.treePath &&
+            !l.fromReview &&
+            !(cfg.sessions || []).some((x) => x.position === pos),
+          academy: l.timed ? cfg.timed.started : undefined,
+          day: l.timed ? cfg.timed.day : undefined,
           topic: l.retryInfo
             ? weakness(l.retryInfo.x.report[l.retryInfo.i])
             : l.name,
@@ -4064,9 +5132,11 @@ function openingKey(line, side) {
   return side + " " + line.moves.join(" ");
 }
 function dueLines(side) {
-  return lines
+  return [...lines, ...customLines(cfg.customPGN)]
     .filter(
-      (x) => cfg.rep?.includes(x.name) && (side === "w" || x.moves.length >= 2),
+      (x) =>
+        (x.custom || cfg.rep?.includes(x.name)) &&
+        (side === "w" || x.moves.length >= 2),
     )
     .map((x) => ({
       x,
@@ -5671,6 +6741,7 @@ function attachLibrary() {
     canApply: () =>
       state !== "live" &&
       state !== "drill" &&
+      state !== "checking" &&
       !reviewing &&
       !syncing &&
       !(
@@ -6055,7 +7126,9 @@ async function generateLesson(request) {
         )
           return;
       }
-      if (mode === "Endgame" && best.score - next.score < 35) continue;
+      if (mode !== "Mate in one" && best.score - next.score < 35) continue;
+      if ((cfg.sessions || []).some((s) => s.position === positionKey(fen)))
+        continue;
       seenPositions.add(fen);
       if (seenPositions.size > 2000)
         seenPositions.delete(seenPositions.values().next().value);
@@ -6063,6 +7136,7 @@ async function generateLesson(request) {
       const moves = best.line.slice(0, mode === "Calculation" ? 3 : 1);
       drill(mode, fen, moves, true, mode === "Mate in one");
       lesson.generated = request;
+      lesson.motif = diagnose(fen, best.line);
       lesson.solution = moves;
       if (!lesson.mate)
         lesson.feedback =

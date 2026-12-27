@@ -3,6 +3,8 @@ const { randomUUID, createHash } = require("node:crypto");
 const path = require("node:path");
 const digest = (s) => createHash("sha256").update(s).digest("hex");
 const fields = [
+  "customPGN",
+  "academySince",
   "rep",
   "reviewDrills",
   "sessions",
@@ -92,7 +94,8 @@ module.exports = function (root, db, version) {
             notes: records.filter((x) => x.notes).length,
             marked: records.filter((x) => Object.keys(x.markings || {}).length)
               .length,
-            openings: training.rep?.length || 0,
+            openings:
+              (training.rep?.length || 0) + (training.customPGN?.length || 0),
             sessions: training.sessions?.length || 0,
             current: games().filter((x) => x.owner === p).length,
           };
@@ -103,6 +106,7 @@ module.exports = function (root, db, version) {
         for (const k of fields) delete cfg[k];
         Object.assign(cfg, training, {
           libraryEnabled: false,
+          timed: null,
           pendingReviews: [],
           failedReviews: [],
           queuePaused: true,

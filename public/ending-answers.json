@@ -1,0 +1,822 @@
+{
+  "8/4k3/8/8/3K4/4P3/8/8 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Kd5",
+      "Ke5"
+    ]
+  },
+  "8/3k4/8/8/4K3/3P4/8/8 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Kd5",
+      "Ke5"
+    ]
+  },
+  "8/8/3k4/8/8/2K5/3P4/8 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Kd4",
+      "Kc4"
+    ]
+  },
+  "8/8/4k3/8/8/5K2/4P3/8 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Ke4",
+      "Kf4"
+    ]
+  },
+  "8/8/4p3/3k4/8/8/4K3/8 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Kd4",
+      "Ke4"
+    ]
+  },
+  "8/8/3p4/4k3/8/8/3K4/8 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Kd4",
+      "Ke4"
+    ]
+  },
+  "8/3p4/2k5/8/8/3K4/8/8 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Kd5",
+      "Kc5"
+    ]
+  },
+  "8/4p3/5k2/8/8/4K3/8/8 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Ke5",
+      "Kf5"
+    ]
+  },
+  "8/6k1/8/8/3K4/3P4/8/8 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Kc5",
+      "Kd5",
+      "Ke5",
+      "Kc4",
+      "Ke4",
+      "Kc3",
+      "Ke3"
+    ]
+  },
+  "8/1k6/8/8/4K3/4P3/8/8 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Ke5",
+      "Kf5",
+      "Kd5",
+      "Kf4",
+      "Kd4",
+      "Kd3",
+      "Kf3"
+    ]
+  },
+  "8/8/6k1/8/8/2K5/2P5/8 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Kb4",
+      "Kc4",
+      "Kd4",
+      "Kb3",
+      "Kd3",
+      "Kb2",
+      "Kd2"
+    ]
+  },
+  "8/8/1k6/8/8/5K2/5P2/8 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Ke4",
+      "Kf4",
+      "Kg4",
+      "Ke3",
+      "Kg3",
+      "Kg2",
+      "Ke2"
+    ]
+  },
+  "8/8/3p4/3k4/8/8/6K1/8 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Kc4",
+      "Kd4",
+      "Ke4",
+      "Kc5",
+      "Ke5",
+      "Kc6",
+      "Ke6"
+    ]
+  },
+  "8/8/4p3/4k3/8/8/1K6/8 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Ke4",
+      "Kf4",
+      "Kd4",
+      "Kf5",
+      "Kd5",
+      "Kd6",
+      "Kf6"
+    ]
+  },
+  "8/2p5/2k5/8/8/6K1/8/8 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Kb5",
+      "Kc5",
+      "Kd5",
+      "Kb6",
+      "Kd6",
+      "Kb7",
+      "Kd7"
+    ]
+  },
+  "8/5p2/5k2/8/8/1K6/8/8 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Ke5",
+      "Kf5",
+      "Kg5",
+      "Ke6",
+      "Kg6",
+      "Kg7",
+      "Ke7"
+    ]
+  },
+  "1K6/1P2k3/8/8/8/8/r7/3R4 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Rd4",
+      "Rd5",
+      "Rd3",
+      "Rb1",
+      "Rc1",
+      "Re1+",
+      "Rf1",
+      "Rg1",
+      "Rh1",
+      "Kc7",
+      "Kc8"
+    ]
+  },
+  "2K5/2P2k2/8/8/8/8/1r6/4R3 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Re4",
+      "Re3",
+      "Re5",
+      "Ra1",
+      "Rc1",
+      "Rd1",
+      "Rf1+",
+      "Kd7",
+      "Kd8",
+      "Rg1",
+      "Rh1"
+    ]
+  },
+  "3K4/3P2k1/8/8/8/8/2r5/5R2 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Rf4",
+      "Rf5",
+      "Rf3",
+      "Rd1",
+      "Re1",
+      "Rg1+",
+      "Ke7",
+      "Ke8",
+      "Ra1",
+      "Rb1",
+      "Rh1"
+    ]
+  },
+  "6K1/3k2P1/8/8/8/8/7r/4R3 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Re4",
+      "Re5",
+      "Re3",
+      "Ra1",
+      "Rb1",
+      "Rc1",
+      "Rd1+",
+      "Rf1",
+      "Rg1",
+      "Kf7",
+      "Kf8"
+    ]
+  },
+  "5K2/2k2P2/8/8/8/8/6r1/3R4 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Rd4",
+      "Rd3",
+      "Rd5",
+      "Rh1",
+      "Rc1+",
+      "Re1",
+      "Rf1",
+      "Ke7",
+      "Ke8",
+      "Ra1",
+      "Rb1"
+    ]
+  },
+  "4K3/1k2P3/8/8/8/8/5r2/2R5 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Rc4",
+      "Rc5",
+      "Rc3",
+      "Rb1+",
+      "Rd1",
+      "Re1",
+      "Kd7",
+      "Kd8",
+      "Ra1",
+      "Rg1",
+      "Rh1"
+    ]
+  },
+  "3r4/R7/8/8/8/8/1p2K3/1k6 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Rd5",
+      "Rd4",
+      "Rd6",
+      "Rb8",
+      "Rc8",
+      "Re8+",
+      "Rf8",
+      "Rg8",
+      "Rh8",
+      "Kc1",
+      "Kc2"
+    ]
+  },
+  "4r3/1R6/8/8/8/8/2p2K2/2k5 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Re5",
+      "Re4",
+      "Re6",
+      "Ra8",
+      "Rc8",
+      "Rd8",
+      "Rf8+",
+      "Kd1",
+      "Kd2",
+      "Rg8",
+      "Rh8"
+    ]
+  },
+  "5r2/2R5/8/8/8/8/3p2K1/3k4 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Rf5",
+      "Rf4",
+      "Rf6",
+      "Rd8",
+      "Re8",
+      "Rg8+",
+      "Ke1",
+      "Ke2",
+      "Ra8",
+      "Rb8",
+      "Rh8"
+    ]
+  },
+  "4r3/7R/8/8/8/8/3K2p1/6k1 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Re5",
+      "Re4",
+      "Re6",
+      "Ra8",
+      "Rb8",
+      "Rc8",
+      "Rd8+",
+      "Rf8",
+      "Rg8",
+      "Kf1",
+      "Kf2"
+    ]
+  },
+  "3r4/6R1/8/8/8/8/2K2p2/5k2 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Rd5",
+      "Rd4",
+      "Rd6",
+      "Rh8",
+      "Rc8+",
+      "Re8",
+      "Rf8",
+      "Ke1",
+      "Ke2",
+      "Ra8",
+      "Rb8"
+    ]
+  },
+  "2r5/5R2/8/8/8/8/1K2p3/4k3 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Rc5",
+      "Rc4",
+      "Rc6",
+      "Rb8+",
+      "Rd8",
+      "Re8",
+      "Kd1",
+      "Kd2",
+      "Ra8",
+      "Rg8",
+      "Rh8"
+    ]
+  },
+  "7r/8/8/8/3kp3/R7/8/4K3 w - - 0 1": {
+    "category": "draw",
+    "moves": [
+      "Rb3",
+      "Rg3",
+      "Ra4+",
+      "Ra5",
+      "Ra6",
+      "Ra7",
+      "Kd1",
+      "Kf1",
+      "Kd2",
+      "Ke2",
+      "Kf2"
+    ]
+  },
+  "r7/8/8/8/3pk3/7R/8/3K4 w - - 0 1": {
+    "category": "draw",
+    "moves": [
+      "Rb3",
+      "Rg3",
+      "Rh4+",
+      "Rh5",
+      "Rh6",
+      "Rh7",
+      "Kc1",
+      "Ke1",
+      "Kc2",
+      "Kd2",
+      "Ke2"
+    ]
+  },
+  "r7/8/8/8/2pk4/7R/8/2K5 w - - 0 1": {
+    "category": "draw",
+    "moves": [
+      "Rh2",
+      "Rf3",
+      "Rg3",
+      "Rh4+",
+      "Rh5",
+      "Rh6",
+      "Rh7",
+      "Kb1",
+      "Kd1",
+      "Kb2",
+      "Kc2",
+      "Kd2"
+    ]
+  },
+  "7r/8/8/8/4kp2/R7/8/5K2 w - - 0 1": {
+    "category": "draw",
+    "moves": [
+      "Ra2",
+      "Rb3",
+      "Rc3",
+      "Ra4+",
+      "Ra5",
+      "Ra6",
+      "Ra7",
+      "Ke1",
+      "Kg1",
+      "Ke2",
+      "Kf2",
+      "Kg2"
+    ]
+  },
+  "4k3/8/r7/3KP3/8/8/8/7R b - - 0 1": {
+    "category": "draw",
+    "moves": [
+      "Ra2",
+      "Ra3",
+      "Ra4",
+      "Ra5+",
+      "Rb6",
+      "Rg6",
+      "Kd7",
+      "Ke7",
+      "Kf7",
+      "Kd8",
+      "Kf8"
+    ]
+  },
+  "3k4/8/7r/3PK3/8/8/8/R7 b - - 0 1": {
+    "category": "draw",
+    "moves": [
+      "Rh2",
+      "Rh3",
+      "Rh4",
+      "Rh5+",
+      "Rb6",
+      "Rg6",
+      "Kc7",
+      "Kd7",
+      "Ke7",
+      "Kc8",
+      "Ke8"
+    ]
+  },
+  "2k5/8/7r/2PK4/8/8/8/R7 b - - 0 1": {
+    "category": "draw",
+    "moves": [
+      "Rh2",
+      "Rh3",
+      "Rh4",
+      "Rh5+",
+      "Rf6",
+      "Rg6",
+      "Rh7",
+      "Kb7",
+      "Kc7",
+      "Kd7",
+      "Kb8",
+      "Kd8"
+    ]
+  },
+  "5k2/8/r7/4KP2/8/8/8/7R b - - 0 1": {
+    "category": "draw",
+    "moves": [
+      "Ra2",
+      "Ra3",
+      "Ra4",
+      "Ra5+",
+      "Rb6",
+      "Rc6",
+      "Ra7",
+      "Ke7",
+      "Kf7",
+      "Kg7",
+      "Ke8",
+      "Kg8"
+    ]
+  },
+  "6k1/8/8/P6p/8/8/8/1K6 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "a6",
+      "Ka2",
+      "Kb2",
+      "Kc2",
+      "Ka1",
+      "Kc1"
+    ]
+  },
+  "6k1/8/8/1P6/7p/8/8/1K6 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "b6"
+    ]
+  },
+  "7k/8/8/2P5/6p1/8/8/K7 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "c6"
+    ]
+  },
+  "1k6/8/8/p6P/8/8/8/6K1 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "h6",
+      "Kf2",
+      "Kg2",
+      "Kh2",
+      "Kf1",
+      "Kh1"
+    ]
+  },
+  "1k6/8/8/6P1/p7/8/8/6K1 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "g6"
+    ]
+  },
+  "k7/8/8/5P2/1p6/8/8/7K w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "f6"
+    ]
+  },
+  "1k6/8/8/8/p6P/8/8/6K1 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "a3",
+      "Ka7",
+      "Kb7",
+      "Kc7",
+      "Ka8",
+      "Kc8"
+    ]
+  },
+  "1k6/8/8/7P/1p6/8/8/6K1 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "b3"
+    ]
+  },
+  "k7/8/8/6P1/2p5/8/8/7K b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "c3"
+    ]
+  },
+  "6k1/8/8/8/P6p/8/8/1K6 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "h3",
+      "Kf7",
+      "Kg7",
+      "Kh7",
+      "Kf8",
+      "Kh8"
+    ]
+  },
+  "6k1/8/8/P7/6p1/8/8/1K6 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "g3"
+    ]
+  },
+  "7k/8/8/1P6/5p2/8/8/K7 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "f3"
+    ]
+  },
+  "7k/8/1P6/3n4/8/8/6B1/1K6 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Bxd5",
+      "b7"
+    ]
+  },
+  "7k/8/1P6/3n4/8/8/8/1K3B2 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "b7"
+    ]
+  },
+  "7k/8/2P5/4n3/8/8/8/1K3B2 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "c7"
+    ]
+  },
+  "k7/8/6P1/4n3/8/8/1B6/6K1 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Bxe5",
+      "g7"
+    ]
+  },
+  "k7/8/6P1/4n3/8/8/8/2B3K1 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "g7"
+    ]
+  },
+  "k7/8/5P2/3n4/8/8/8/2B3K1 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "f7"
+    ]
+  },
+  "1k6/6b1/8/8/3N4/1p6/8/7K b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Bxd4",
+      "b2"
+    ]
+  },
+  "1k3b2/8/8/8/3N4/1p6/8/7K b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "b2"
+    ]
+  },
+  "1k3b2/8/8/8/4N3/2p5/8/7K b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "c2"
+    ]
+  },
+  "6k1/1b6/8/8/4N3/6p1/8/K7 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Bxe4",
+      "g2"
+    ]
+  },
+  "2b3k1/8/8/8/4N3/6p1/8/K7 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "g2"
+    ]
+  },
+  "2b3k1/8/8/8/3N4/5p2/8/K7 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "f2"
+    ]
+  },
+  "7k/8/6K1/8/8/8/8/R7 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Ra8#",
+      "Rb1",
+      "Rc1",
+      "Rd1",
+      "Re1",
+      "Ra2",
+      "Ra3",
+      "Ra4",
+      "Ra5",
+      "Ra6",
+      "Ra7",
+      "Kf7",
+      "Rf1",
+      "Rg1",
+      "Rh1+",
+      "Kf6",
+      "Kh6",
+      "Kg5",
+      "Kf5",
+      "Kh5"
+    ]
+  },
+  "k7/8/1K6/8/8/8/8/7R w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Rh8#",
+      "Rd1",
+      "Re1",
+      "Rf1",
+      "Rg1",
+      "Rh2",
+      "Rh3",
+      "Rh4",
+      "Rh5",
+      "Rh6",
+      "Rh7",
+      "Kc7",
+      "Ra1+",
+      "Rb1",
+      "Rc1",
+      "Ka6",
+      "Kc6",
+      "Kb5",
+      "Ka5",
+      "Kc5"
+    ]
+  },
+  "7k/8/5KQ1/8/8/8/8/8 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Qg7#",
+      "Qg1",
+      "Qg2",
+      "Qg3",
+      "Qg4",
+      "Qg5",
+      "Qh6+",
+      "Qb1",
+      "Qc2",
+      "Qd3",
+      "Qe4",
+      "Qf5",
+      "Qh5+",
+      "Qe8+"
+    ]
+  },
+  "k7/8/1QK5/8/8/8/8/8 w - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Qb7#",
+      "Qb1",
+      "Qb2",
+      "Qb3",
+      "Qb4",
+      "Qb5",
+      "Qa6+",
+      "Qg1",
+      "Qf2",
+      "Qe3",
+      "Qd4",
+      "Qa5+",
+      "Qc5",
+      "Qd8+"
+    ]
+  },
+  "r7/8/8/8/8/6k1/8/7K b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Ra1#",
+      "Ra2",
+      "Ra3",
+      "Ra4",
+      "Ra5",
+      "Ra6",
+      "Ra7",
+      "Rb8",
+      "Rc8",
+      "Rd8",
+      "Re8",
+      "Kf2",
+      "Rf8",
+      "Rg8",
+      "Rh8+",
+      "Kf3",
+      "Kh3",
+      "Kg4",
+      "Kf4",
+      "Kh4"
+    ]
+  },
+  "7r/8/8/8/8/1k6/8/K7 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Rh1#",
+      "Rh2",
+      "Rh3",
+      "Rh4",
+      "Rh5",
+      "Rh6",
+      "Rh7",
+      "Rd8",
+      "Re8",
+      "Rf8",
+      "Rg8",
+      "Kc2",
+      "Ra8+",
+      "Rb8",
+      "Rc8",
+      "Ka3",
+      "Kc3",
+      "Kb4",
+      "Ka4",
+      "Kc4"
+    ]
+  },
+  "8/8/8/8/8/5kq1/8/7K b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Qg2#",
+      "Qh3+",
+      "Qg4",
+      "Qg5",
+      "Qg6",
+      "Qg7",
+      "Qg8",
+      "Qe1+",
+      "Qf4",
+      "Qh4+",
+      "Qe5",
+      "Qd6",
+      "Qc7",
+      "Qb8"
+    ]
+  },
+  "8/8/8/8/8/1qk5/8/K7 b - - 0 1": {
+    "category": "win",
+    "moves": [
+      "Qb2#",
+      "Qa3+",
+      "Qb4",
+      "Qb5",
+      "Qb6",
+      "Qb7",
+      "Qb8",
+      "Qd1+",
+      "Qa4+",
+      "Qc4",
+      "Qd5",
+      "Qe6",
+      "Qf7",
+      "Qg8"
+    ]
+  }
+}

@@ -14,7 +14,7 @@ const click = (page, name) =>
   page.getByRole("button", { name, exact: true }).first().click();
 import { createRequire } from "node:module";
 const current = createRequire(import.meta.url)("../package.json").version;
-const old = await launch(process.env.CHESSLAB_PREVIOUS || "1.7.0");
+const old = await launch(process.env.CHESSLAB_PREVIOUS || "1.8.0");
 let id;
 try {
   const p = await old.firstWindow();

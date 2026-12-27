@@ -53,6 +53,8 @@ function trim(fields, prefix, limit, compare) {
 }
 function training(cfg) {
   const f = (cfg.libraryState ??= {});
+  collection(f, "pgn:", cfg.customPGN || [], (x) => x.id);
+  if (cfg.academySince) update(f, "academySince", cfg.academySince);
   collection(f, "rep:", cfg.rep || [], (v) => v);
   collection(f, "card:", cfg.reviewDrills || [], (v) => v.fen);
   for (const s of cfg.sessions || [])
@@ -69,6 +71,14 @@ function applyTraining(cfg, f) {
   trim(f, "session:", 365, (a, b) => b.localeCompare(a));
   trim(f, "card:", 350);
   cfg.libraryState = f;
+  cfg.customPGN = values(f, "pgn:").filter(
+    (x) =>
+      typeof x?.source === "string" &&
+      Array.isArray(x.moves) &&
+      Array.isArray(x.branches),
+  );
+  if (Number.isFinite(f.academySince?.[1]))
+    cfg.academySince = f.academySince[1];
   cfg.rep = values(f, "rep:").filter((v) => typeof v === "string");
   cfg.sessions = values(f, "session:")
     .filter((s) => Number.isFinite(s.date))
