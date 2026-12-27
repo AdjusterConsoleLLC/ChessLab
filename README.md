@@ -22,6 +22,12 @@ Open Friends and choose Continue with Google to sign in through your default bro
 
 Firebase stores account information, usernames, friendships, requests and temporary connection status. Game records, analysis and training stay local. Both players must run this release or newer and be online for challenges. Choose color and clock in Play → Friend, then choose Challenge. PeerJS uses public signaling and WebRTC. Direct connections may reveal network addresses to other players and some networks block them. Abrupt disconnects can take up to two minutes to appear offline. The free project has usage quotas.
 
+### Playing together
+
+During a friend match, type in Game chat and press Enter or Send. Start voice invites the other player to join. Each player chooses whether to allow microphone access. Use Mute to stop transmitting or Leave voice to end the conversation. ChessLab keeps text in memory and clears it when you leave the session. Audio uses a direct WebRTC call. Both players should update before using these features.
+
+After a completed game, both players enter shared review with text and voice still available. White starts in control. The controller can navigate moves, play variations, and draw arrows and squares. Use Request control or Pass control to switch. Engine settings, notes and board orientation stay personal. Leave review disconnects chat and lets you analyze independently. Choose Rematch from the review screen while both players are still connected. Acceptance starts a fresh game with reversed colors and the original time control. Leaving the review ends the rematch opportunity.
+
 ## Release updates
 
 On 1.1.0, open Updates, enter `AdjusterConsoleLLC/ChessLab`, enable automatic downloads and select Save. Close the app once the update is ready. Users of 1.0.0 need to run the latest installer once. Later releases use this repository automatically unless you disable downloads.

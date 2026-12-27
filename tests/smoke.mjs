@@ -8,7 +8,13 @@ async function launch(n) {
     executablePath: process.env.PACKAGED
       ? process.cwd() + "/dist/win-unpacked/ChessLab Release.exe"
       : binary,
-    args: [...(process.env.PACKAGED ? [] : ["."]), "--chesslab-test"],
+    args: [
+      ...(process.env.PACKAGED ? [] : ["."]),
+      "--chesslab-test",
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+      "--mute-audio",
+    ],
     env: {
       ...process.env,
       CHESSLAB_EMULATORS: "1",
@@ -16,6 +22,11 @@ async function launch(n) {
     },
   });
   apps.push(app);
+  await app.evaluate(({ session }) =>
+    session.defaultSession.setPermissionRequestHandler((_wc, type, cb) =>
+      cb(type === "media"),
+    ),
+  );
   const p = await app.firstWindow();
   p.setDefaultTimeout(18000);
   p.on("pageerror", (e) => console.log(e.message));
@@ -97,17 +108,131 @@ try {
   for (const page of [p, q])
     await page.waitForSelector("dialog", { state: "hidden" });
   await p.waitForTimeout(800);
+  await p.fill("#matchText", "Good luck <b>friend</b>");
+  await p.press("#matchText", "Enter");
+  await q.getByText("Good luck <b>friend</b>", { exact: false }).waitFor();
+  await q.fill("#matchText", "reply in progress");
+  await click(p, "Start voice");
+  await click(q, "Join voice");
+  for (const page of [p, q])
+    await page.getByText("Voice connected", { exact: true }).waitFor();
+  await click(q, "Mute");
+  await click(q, "Unmute");
+  console.log("text and voice passed");
   const rect = await p.locator("cg-board").boundingBox();
   for (const rank of [2, 4])
     await p.mouse.click(
       rect.x + (rect.width * 4.5) / 8,
       rect.y + (rect.height * (8.5 - rank)) / 8,
     );
-  await q.waitForFunction(() => window.desktop.games()[0]?.moves[0] === "e4");
+  await q.waitForFunction(() =>
+    window.desktop.games().some((x) => x.moves[0] === "e4"),
+  );
+  if ((await q.inputValue("#matchText")) !== "reply in progress")
+    throw Error("Draft lost");
+  await click(p, "Leave voice");
+  await q.getByRole("button", { name: "Start voice" }).waitFor();
+  await click(q, "Resign");
+  await p.waitForSelector('.sharedReview[data-ply="1"]');
+  const rb = await p.locator("cg-board").boundingBox();
+  await p.mouse.move(rb.x + (rb.width * 1.5) / 8, rb.y + (rb.height * 7.5) / 8);
+  await p.mouse.down({ button: "right" });
+  await p.mouse.move(
+    rb.x + (rb.width * 2.5) / 8,
+    rb.y + (rb.height * 5.5) / 8,
+    { steps: 10 },
+  );
+  await p.mouse.up({ button: "right" });
+  await q.waitForSelector("#board svg.cg-shapes polyline", { timeout: 2000 });
+  await p.mouse.click(
+    rb.x + (rb.width * 4.5) / 8,
+    rb.y + (rb.height * 4.5) / 8,
+    { button: "right" },
+  );
+  await q.waitForSelector("#board svg.cg-shapes rect[fill='#f12e32']", {
+    timeout: 3000,
+  });
+  console.log("Shared markings passed");
+  await p.keyboard.press("ArrowLeft");
+  await q.waitForSelector('.sharedReview[data-ply="0"]');
+  await q.keyboard.press("ArrowRight");
+  await q.waitForSelector('.sharedReview[data-ply="0"]');
+  await click(q, "Request control");
+  await p
+    .locator(".sharedReview")
+    .getByText(/requested control/)
+    .waitFor();
+  await click(p, "Pass control");
+  await q
+    .locator(".sharedReview")
+    .getByText("You", { exact: true })
+    .first()
+    .waitFor();
+  await q.keyboard.press("ArrowRight");
+  await p.waitForSelector('.sharedReview[data-ply="1"]');
+  const qb = await q.locator("cg-board").boundingBox();
+  for (const rank of [7, 5])
+    await q.mouse.click(
+      qb.x + (qb.width * 3.5) / 8,
+      qb.y + (qb.height * (rank - 0.5)) / 8,
+    );
+  await p.waitForSelector('.sharedReview[data-ply="2"][data-branch="yes"]');
+  await click(q, "Return to game");
+  await p.waitForSelector('.sharedReview[data-ply="1"][data-branch="no"]');
+  console.log("Shared review and control passed");
+  await click(p, "Rematch");
+  await click(q, "Decline");
+  await click(p, "Rematch");
+  await click(q, "Accept rematch");
+  await p.waitForSelector("#matchText");
+  for (const page of [p, q])
+    await page.waitForFunction(
+      () =>
+        desktop.games().length === 2 &&
+        desktop.games().some((x) => x.result === "1-0") &&
+        desktop.games().some((x) => x.result === "*" && x.moves.length === 0),
+    );
+  if (
+    !(await q.evaluate(
+      () => desktop.games().find((x) => x.result === "*").me === "w",
+    ))
+  )
+    throw Error("Color not swapped");
+  for (const page of [p, q])
+    await page.evaluate(() => {
+      const original = navigator.mediaDevices.getUserMedia.bind(
+        navigator.mediaDevices,
+      );
+      navigator.mediaDevices.getUserMedia = async (options) =>
+        (window.testAudio = await original(options));
+    });
+  await click(q, "Start voice");
+  await click(p, "Join voice");
+  for (const page of [p, q])
+    await page.getByText("Voice connected", { exact: true }).waitFor();
+  if ((await q.locator("#matchText").boundingBox()).width < 150)
+    throw Error("Chat input too narrow");
+  await click(q, "Offer draw");
+  for (const page of [p, q])
+    await page.getByRole("button", { name: "Rematch" }).waitFor();
+  console.log("resign, decline, rematch, color reversal and draw passed");
+  for (const page of [p, q])
+    await page.getByText("Voice connected", { exact: true }).waitFor();
+  await q.fill("#matchText", "review together");
+  await q.press("#matchText", "Enter");
+  await p.getByText("review together", { exact: false }).waitFor();
+  await click(p, "Leave review");
+  await q.waitForSelector(".sharedReview", { state: "detached" });
+  console.log("Review chat and disconnect passed");
+  for (const page of [p, q])
+    await page.waitForFunction(() =>
+      window.testAudio.getTracks().every((t) => t.readyState === "ended"),
+    );
+  console.log("Microphone shutdown verified");
   await q.reload();
   await q.waitForFunction(
     () =>
-      window.desktop.games()[0]?.moves[0] === "e4" &&
+      window.desktop.games().some((x) => x.moves[0] === "e4") &&
       window.desktop.prefs().profile === "Bob",
   );
   await click(q, "Friends");

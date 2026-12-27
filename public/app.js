@@ -1,3 +1,4 @@
+import { matchChat } from "./match-chat.js";
 import { connect } from "./social.js";
 const localStorage = new Proxy(window.desktop.prefs(), {
   set(o, k, v) {
@@ -564,6 +565,7 @@ function navigate(n) {
     return;
   if (state === "live" && friend) resign();
   else if (state === "live") persist();
+  leaveMatch();
   ground.cancelPremove();
   peer?.destroy();
   peer = null;
@@ -592,7 +594,7 @@ function navigate(n) {
 const ground = Chessground($("#board"), {
   // Chessground's third argument is move metadata, not a promotion piece.
   movable: { free: false, events: { after: (from, to) => move(from, to) } },
-  drawable: { enabled: true },
+  drawable: { enabled: true, onChange: syncMarks },
   autoCastle: true,
 });
 function board() {
@@ -605,6 +607,7 @@ function board() {
     dests = new Map(),
     enabled =
       !paused &&
+      !following() &&
       !(live ? terminal() : c.isGameOver()) &&
       (live || state === "study" || state === "drill");
   if (enabled)
@@ -617,6 +620,7 @@ function board() {
   let last = history.at(-1);
   ground.set({
     fen: c.fen(),
+    drawable: { enabled: !following() },
     orientation: ori,
     turnColor: turn,
     coordinates: !cfg.noCoords,
@@ -729,7 +733,20 @@ function panel() {
         : state === "study"
           ? studyPanel()
           : trainingPanel();
+  const focusChat = document.activeElement?.id === "matchText";
   $("#panel").innerHTML = html;
+  if (
+    ((state === "live" && friend) || canReplay()) &&
+    match?.chat &&
+    $("#matchSlot")
+  ) {
+    $("#matchSlot").replaceWith(match.chat.box);
+    if (focusChat) $("#matchText").focus({ preventScroll: true });
+  }
+  if (following())
+    document
+      .querySelectorAll('#panel button[title="Navigate"]')
+      .forEach((el) => (el.disabled = true));
   if (botMatch() && cfg.liveCoach) {
     liveCoach ??= createLiveCoach({
       cfg,
@@ -975,6 +992,7 @@ function position(x, n = x.moves.length) {
   return p;
 }
 function begin(x = game(start, cfg.line || [])) {
+  if (match && x !== match.game) leaveMatch();
   mic.stop();
   clearLiveCoach();
   if (x.report && x.result === "*") x.report = null;
@@ -1008,6 +1026,10 @@ function sound() {
   o.stop(ac.currentTime + 0.11);
 }
 function move(from, to, promotion) {
+  if (following()) {
+    board();
+    return;
+  }
   if (!promotion && c.get(from)?.type === "p" && "18".includes(to[1])) {
     board();
     const fen = c.fen();
@@ -1239,6 +1261,7 @@ function notation(moves = g.moves) {
                 : g.report?.[i]?.tag.split(" ")[0] || ""),
             () => {
               if (state === "study") {
+                if (following()) return;
                 if (branch) {
                   let hist = c.history();
                   c = position({ start: g.start, moves: hist }, i + 1);
@@ -1273,13 +1296,15 @@ function livePanel() {
               : "Thinking…") +
         "</h2>" +
         sp +
-        mini(
-          "flag",
-          () => {
-            if (confirm("Resign game?")) resign();
-          },
-          "Resign",
-        ),
+        (friend
+          ? ""
+          : mini(
+              "flag",
+              () => {
+                if (confirm("Resign game?")) resign();
+              },
+              "Resign",
+            )),
     ) +
     "<small>" +
     esc(g.practiceName || opening(g.moves)) +
@@ -1292,11 +1317,29 @@ function livePanel() {
         })
       : "") +
     (friend
-      ? btn("Offer draw", () => {
-          g.offered = true;
-          conn.send({ draw: true });
-          notice("Draw offered");
-        })
+      ? row(
+          btn(
+            "Offer draw",
+            () => {
+              g.offered = true;
+              conn.send({ draw: true });
+              notice("Draw offered");
+            },
+            "handshake",
+          ) +
+            btn(
+              "Resign",
+              () => {
+                if (confirm("Resign game?")) resign();
+              },
+              "flag",
+              "resignMatch",
+            ),
+          "equal matchActions",
+        ) +
+        (match?.shared
+          ? "<div id=matchSlot></div>"
+          : "<small>Both players need ChessLab 1.1.3 or newer for chat, rematches and shared review.</small>")
       : row(
           btn(
             paused ? "Resume" : "Pause",
@@ -1355,6 +1398,7 @@ function arrow(m) {
   );
 }
 function study(x, n = x.moves.length) {
+  if (match && (x !== match.game || !match.shared)) leaveMatch();
   mic.stop();
   clearLiveCoach();
   coachHistory.clear();
@@ -1368,7 +1412,8 @@ function study(x, n = x.moves.length) {
   g = x;
   ori = color(g.me || "w");
   shell();
-  jump(n);
+  jump(n, true);
+  share("ready");
 }
 let currentReview = null;
 const coachHistory = new Map();
@@ -1376,7 +1421,8 @@ const quickCache = new Map();
 let variations = [],
   anId = 0,
   chat = [];
-function jump(n) {
+function jump(n, initial = false) {
+  if (!initial && following()) return notice("Request control to navigate");
   if (cfg.commentary) $("#panel").scrollTop = 0;
   ply = Math.min(g.moves.length, Math.max(0, n));
   branch = false;
@@ -1385,6 +1431,7 @@ function jump(n) {
   analyze();
 }
 async function analyze() {
+  syncPosition();
   stopVoice();
   let id = ++anId;
   currentReview = {
@@ -1452,6 +1499,7 @@ function analysis() {
                 btn(
                   x.line[0],
                   () => {
+                    if (following()) return;
                     if (!branch) selectedId = ply;
                     c.move(x.line[0]);
                     ply++;
@@ -1647,6 +1695,8 @@ function report() {
 }
 function studyPanel() {
   return (
+    sharedPanel() +
+    rematchPanel() +
     row(
       "<b>" +
         esc(g.reason || opening(g.moves)) +
@@ -1667,6 +1717,7 @@ function studyPanel() {
         .join(""),
       "equal",
     ) +
+    (canReplay() ? "<div id=matchSlot></div>" : "") +
     (branch ? btn("Return to game", () => jump(selectedId), "undo") : "") +
     (cfg.commentary
       ? '<section id="commentary">' +
@@ -2379,6 +2430,7 @@ function retry(x, i) {
   );
 }
 function drill(name, fen, moves, auto = false, mate = false, retryInfo) {
+  leaveMatch();
   lesson = {
     name,
     start: fen,
@@ -2844,7 +2896,20 @@ function wire(link) {
   });
   link.on("data", (d) => {
     try {
-      if (link !== conn) return;
+      if (link !== conn || !d || typeof d !== "object") return;
+      if (d.review) {
+        receiveReview(d);
+        return;
+      }
+      if (d.rematch) {
+        receiveRematch(d);
+        return;
+      }
+      if (d.message !== undefined || d.voice !== undefined) {
+        if ((state === "live" && friend) || canReplay())
+          match?.chat?.receive(d);
+        return;
+      }
       if (
         d.start &&
         !host &&
@@ -2877,10 +2942,18 @@ function wire(link) {
     }
   });
   link.on("close", () => {
-    if (conn === link && friend && state === "live") {
+    if (conn !== link) return;
+    closeChat();
+    match = null;
+    conn = null;
+    if (friend && state === "live") {
       g.reason = "Disconnected";
       study(g);
       notice("Peer disconnected");
+    } else if (state === "study") {
+      board();
+      panel();
+      notice("Shared review ended. You can continue privately.");
     }
   });
 }
@@ -3141,19 +3214,277 @@ function online() {
         )
       )
         return link.send({ kind: "declined" });
-      link.send({ kind: "accepted" });
-      matchFriend(link, contact.name, d.side, d.time);
+      link.send({ kind: "accepted", shared: true });
+      matchFriend(link, contact.name, d.side, d.time, d.shared === true);
     });
   });
 }
-function matchFriend(link, name, side, t) {
+function matchFriend(link, name, side, t, shared) {
   close();
   navigate("Play");
   friend = true;
   host = true;
   conn = null;
   wire(link);
-  const x = game(start, [], side);
+  match = { name, time: t, round: 0, shared };
+  newRound(side);
+}
+let match = null;
+function closeChat() {
+  match?.chat?.close();
+  if (match) match.chat = null;
+}
+function leaveMatch() {
+  if (!match) return;
+  closeChat();
+  const old = conn;
+  match = null;
+  conn = null;
+  old?.close();
+  ground.setShapes([]);
+}
+function canReplay() {
+  return (
+    match?.shared &&
+    conn?.open &&
+    match.game === g &&
+    state === "study" &&
+    g.result !== "*"
+  );
+}
+function following() {
+  return canReplay() && !match.inControl;
+}
+function sharedPanel() {
+  if (!canReplay()) return "";
+  const m = match;
+  const controls = m.inControl
+    ? (m.asked ? "<small>" + esc(m.name) + " requested control</small>" : "") +
+      row(
+        btn("Pass control", passControl, "arrow-right-left", "tiny") +
+          (m.asked
+            ? btn(
+                "Decline request",
+                () => {
+                  m.asked = false;
+                  share("deny");
+                  panel();
+                },
+                "",
+                "tiny",
+              )
+            : ""),
+        "wrap",
+      )
+    : m.requested
+      ? "<small>Control requested</small>"
+      : btn(
+          "Request control",
+          () => {
+            m.requested = true;
+            share("ask");
+            panel();
+          },
+          "hand",
+          "tiny",
+        );
+  return (
+    '<section class="sharedReview" data-ply="' +
+    ply +
+    '" data-branch="' +
+    (branch ? "yes" : "no") +
+    '">' +
+    row(
+      "<b>Shared review</b>" +
+        sp +
+        btn(
+          "Leave review",
+          () => {
+            leaveMatch();
+            board();
+            panel();
+            notice("Now reviewing privately");
+          },
+          "",
+          "tiny",
+        ),
+    ) +
+    "<div>In control · <strong>" +
+    esc(m.inControl ? "You" : m.name) +
+    "</strong> · " +
+    (branch ? "Variation" : "Game") +
+    " · " +
+    ply +
+    " / " +
+    g.moves.length +
+    "</div>" +
+    controls +
+    "</section>"
+  );
+}
+function share(review, extra = {}) {
+  if (canReplay()) conn.send({ review, round: match.round, ...extra });
+}
+function syncPosition() {
+  if (!canReplay() || !match.inControl) return;
+  const base = branch ? Math.min(ply, selectedId) : ply;
+  share("position", { base, line: branch ? c.history().slice(base) : [] });
+}
+function passControl() {
+  if (!canReplay() || !match.inControl) return;
+  syncPosition();
+  share("pass");
+  match.inControl = false;
+  match.asked = false;
+  ground.cancelMove();
+  board();
+  panel();
+}
+function syncMarks(shapes) {
+  if (canReplay() && match.inControl)
+    share("marks", {
+      shapes: shapes
+        .slice(0, 64)
+        .map(({ orig, dest, brush }) => ({
+          orig,
+          dest: dest ?? undefined,
+          brush,
+        })),
+    });
+}
+function receiveReview(d) {
+  if (!canReplay() || d.round !== match.round) return;
+  if (d.review === "ready") {
+    syncPosition();
+    return;
+  }
+  if (match.inControl) {
+    if (d.review === "ask") {
+      match.asked = true;
+      panel();
+      notice(match.name + " requested control");
+    }
+    return;
+  }
+  if (d.review === "pass") {
+    match.inControl = true;
+    match.requested = false;
+    board();
+    panel();
+    notice("You control the review");
+  } else if (d.review === "deny") {
+    match.requested = false;
+    panel();
+    notice("Control request declined");
+  } else if (d.review === "position") {
+    const { base, line } = d;
+    if (
+      !Number.isInteger(base) ||
+      base < 0 ||
+      base > g.moves.length ||
+      !Array.isArray(line) ||
+      line.length > 300
+    )
+      return;
+    const next = position(g, base);
+    for (const san of line) {
+      if (typeof san !== "string" || san.length > 12) return;
+      next.move(san, { strict: true });
+    }
+    selectedId = base;
+    branch = line.length > 0;
+    ply = base + line.length;
+    c = next;
+    board();
+    analyze();
+  } else if (
+    d.review === "marks" &&
+    Array.isArray(d.shapes) &&
+    d.shapes.length <= 64
+  ) {
+    const square = (s) => typeof s === "string" && /^[a-h][1-8]$/.test(s);
+    ground.setShapes(
+      d.shapes
+        .filter(
+          (x) =>
+            x &&
+            square(x.orig) &&
+            (x.dest == null || square(x.dest)) &&
+            ["annotation", "green", "yellow", "blue", "red"].includes(x.brush),
+        )
+        .map(({ orig, dest, brush }) => ({
+          orig,
+          dest: dest ?? undefined,
+          brush,
+        })),
+    );
+  }
+}
+
+function rematchPanel() {
+  if (!canReplay()) return "";
+  if (match.sent)
+    return (
+      "<small>Rematch requested · Waiting for " + esc(match.name) + "</small>"
+    );
+  if (match.received)
+    return (
+      "<b>" +
+      esc(match.name) +
+      " wants a rematch</b>" +
+      row(
+        btn("Accept rematch", requestRematch, "repeat", "primary") +
+          btn("Decline", () => {
+            if (!canReplay()) return;
+            conn.send({ rematch: "decline", round: match.round });
+            match.received = false;
+            panel();
+          }),
+      )
+    );
+  return btn(
+    "Rematch",
+    requestRematch,
+    "repeat",
+    "primary",
+    "Rematch · Switch sides and keep the same clock",
+  );
+}
+function requestRematch() {
+  if (!canReplay() || match.sent) return;
+  match.sent = true;
+  conn.send({ rematch: "offer", round: match.round });
+  if (match.received) newRound(other(g.me));
+  else panel();
+}
+function receiveRematch(d) {
+  if (!canReplay() || d.round !== match.round) return;
+  if (d.rematch === "decline") {
+    match.sent = false;
+    notice("Rematch declined");
+    panel();
+    return;
+  }
+  if (d.rematch !== "offer") return;
+  match.received = true;
+  if (match.sent) newRound(other(g.me));
+  else {
+    panel();
+    $("#panel").scrollTop = 0;
+    notice(match.name + " wants a rematch");
+  }
+}
+function newRound(side) {
+  const { name, time: t } = match;
+  friend = true;
+  branch = false;
+  ground.setShapes([]);
+  match.round++;
+  match.sent = match.received = false;
+  match.inControl = side === "w";
+  match.asked = match.requested = false;
+  if (match.shared) match.chat ??= matchChat(social, conn, name, match.round);
+  const x = (match.game = game(start, [], side));
   x[color(other(side))] = name;
   x.time = t;
   x.clock = { w: seconds(t), b: seconds(t) };
@@ -3173,7 +3504,7 @@ function inviteFriend(x) {
     t = time();
   socialMessage("Waiting for " + x.name);
   link.on("open", () =>
-    link.send({ kind: "challenge", side: other(side), time: t }),
+    link.send({ kind: "challenge", shared: true, side: other(side), time: t }),
   );
   link.once("data", (d) => {
     if (challenge !== link) return;
@@ -3183,7 +3514,7 @@ function inviteFriend(x) {
       state !== "live" &&
       people.some((y) => y.id === x.id && y.peer === x.peer)
     )
-      matchFriend(link, x.name, side, t);
+      matchFriend(link, x.name, side, t, d.shared === true);
     else {
       socialMessage("Challenge declined");
       link.close();

@@ -189,8 +189,9 @@ else {
             return cb(false);
           dialog
             .showMessageBox(win, {
-              message: "Allow microphone access for this hands-free session?",
-              detail: "ChessLab processes speech locally.",
+              message: "Allow ChessLab to use your microphone?",
+              detail:
+                "In voice chat, your opponent can hear you after both players join. Coach commands are processed locally.",
               buttons: ["Allow", "Cancel"],
               cancelId: 1,
             })

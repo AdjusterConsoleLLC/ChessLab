@@ -916,3 +916,17 @@ button.bookControl:hover {
 #moveBadge.bookControl[data-edge="right"]::after {
   right: 0;
 }
+
+.matchActions button {padding:10px 6px}
+.resignMatch {color:var(--fg);border:1px solid #e56c6877}
+.matchChat {display:grid;gap:9px;min-width:0;padding-top:10px;border-top:1px solid var(--line)}
+.matchChat [role=log] {height:clamp(70px,13vh,155px);overflow:auto;overflow-wrap:anywhere;font-size:14px;line-height:1.6;padding:8px;background:var(--bg);border-radius:9px;margin-bottom:8px}
+.matchChat [role=log]:empty:before{content:'Messages clear when you leave the session.';opacity:.7}
+.matchChat button {font-size:13px;padding:8px 10px}
+.matchChat input {min-width:0;flex:1}
+.matchChat strong {color:var(--green)}
+.matchChat [data-controls] {flex-wrap:wrap}
+.matchChat small {line-height:1.4}
+.matchChat form button.primary {width:auto;flex:0 0 auto;min-width:68px}
+
+.sharedReview {display:grid;gap:7px;font-size:14px;background:var(--bg);padding:12px;border-radius:12px}.sharedReview strong{color:var(--green)}
