@@ -20,7 +20,7 @@ Under Training → Plan choose an exercise and click Generate. Adaptive mix uses
 
 Open Friends and choose Continue with Google to sign in through your default browser, or use your email and password. Return to ChessLab after Google sign-in. Claim a unique public username once. Names are lowercase, 3–24 characters and start with a letter. Use Search with an exact username, then Send request. Requests wait for the recipient to accept or decline. Sign out before sharing a computer. Your login session is encrypted with Windows user credentials. People with access to the same Windows session can switch local profiles.
 
-Firebase stores account information, usernames, friendships, requests and temporary connection status. Game records, analysis and training stay local. Both players must run this release or newer and be online for challenges. Choose color and clock in Play → Friend, then choose Challenge. PeerJS uses public signaling and WebRTC. Direct connections may reveal network addresses to other players and some networks block them. Abrupt disconnects can take up to two minutes to appear offline. The free project has usage quotas.
+Firebase stores account information, usernames, friendships, requests and temporary connection status. Move history, analysis and training stay local. See the account ratings section for PvP result data. Both players must run this release or newer and be online for challenges. Choose color and clock in Play → Friend, then choose Challenge. PeerJS uses public signaling and WebRTC. Direct connections may reveal network addresses to other players and some networks block them. Abrupt disconnects can take up to two minutes to appear offline. The free project has usage quotas.
 
 ### Playing together
 
@@ -65,6 +65,12 @@ Open Friends and select Public matchmaking to opt in using the Play clock. Choos
 
 Communication settings affect match chat and calls. Voice requires joining. Shared coach audio has its own mute button. Use Player options to disconnect chat, block someone or submit a category report with both usernames and timestamp. Reports are private to the project administrators. No automatic sanctions. Engine agreement and move timing are descriptive signals only.
 
-ChessLab keeps separate local provisional ratings for six time pools, starting at 1200 with K=32. Games need at least two plies. Opponent ratings come from peers. These are informal estimates. Clock checks run every three seconds, pause after eight seconds without contact and close a stalled link after eighteen seconds. Use Rejoin for matching saved move histories with an online friend or from the same public pool. Both must agree. Voice must be rejoined.
+## Account ratings and global standings in 1.3
+
+Open Friends → Leaderboard or select a time pool in Statistics. Sign in on any device to see account ratings. Signed-in players can see usernames, ratings and game counts. Each of Bullet, Blitz, Rapid, Classical, Daily and Unlimited starts at 1200 with K=32. The leaderboard includes players after one confirmed game and loads 50 per page in descending rating order. Firestore breaks ties by document name in descending order.
+
+Both players need 1.3 or newer. Both clients automatically submit the player names, time pool, result and ply count under a session digest. Pending results retry on sign-in or reconnect. Matched results of at least two plies update both standings atomically. Firestore rules verify the rating change and disallow replay. The receipts are private to the participants and project administrators. This checks agreement, not whether two users colluded. Earlier local estimates cannot set global standings. Bot games, imports and practice remain separate.
+
+ Clock checks run every three seconds, pause after eight seconds without contact and close a stalled link after eighteen seconds. Use Rejoin for matching saved move histories with an online friend or from the same public pool. Both must agree. Voice must be rejoined.
 
 Use Save drills on a shared answer or Save drills from here during review. Training → Plan stores up to 100 practice positions locally, rotates missed drills and tracks daily completions. Short endgames may yield fewer than five positions.

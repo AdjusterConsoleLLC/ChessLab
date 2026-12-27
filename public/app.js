@@ -658,6 +658,7 @@ function board() {
     let me = s === (g.me || "w"),
       name = g[color(s)] || (me ? profile : friend ? "Friend" : bot()[0]),
       rating =
+        (g.ranked ? (me ? g.ratingBefore : g.opponentRating) : null) ||
         g[color(s) + "Elo"] ||
         (!me && !friend && state === "setup" ? cfg.elo : "");
     $(el).innerHTML =
@@ -1818,6 +1819,11 @@ function studyPanel() {
   return (
     sharedPanel() +
     rematchPanel() +
+    (g.confirmed
+      ? "<small>Rated · " + esc(g.pool) + " · Result confirmed</small>"
+      : g.pendingRating
+        ? "<small>Rating pending · Waiting for matching results</small>"
+        : "") +
     (g.moves?.length && g.result !== "*" && !branch
       ? btn(
           "Save drills from here",
@@ -3399,6 +3405,7 @@ function updatePeople(id, name, users) {
     social?.destroy();
     social = null;
     challenge = null;
+    syncRatings();
     unwatchBlocks?.();
     blocked = [];
     if (handle) {
@@ -3471,7 +3478,9 @@ function online() {
             d.time +
             " · You play " +
             color(d.side) +
-            ". Accept?",
+            (d.ranked && (!restore || restore.ranked)
+              ? ". Rated game. Your username, rating and games count appear on the global leaderboard. Accept?"
+              : ". Accept?"),
         )
       )
         return link.send({ kind: "declined" });
@@ -3481,6 +3490,7 @@ function online() {
         withCoach: true,
         shared: true,
         sync: true,
+        ranked: true,
         session,
         rating: rating(d.time),
       });
@@ -3516,6 +3526,7 @@ function matchFriend(link, name, side, t, shared, withCoach, info, restore) {
       typeof info.session === "string" &&
       info.session.length <= 128,
     session: info.session,
+    ranked: info.ranked === true,
     opp:
       Number.isInteger(info.rating) && info.rating >= 100 && info.rating <= 4000
         ? info.rating
@@ -3800,19 +3811,13 @@ function newRound(side, restore) {
     begin(restore);
     return;
   }
-  if (match.game?.ratingAfter)
-    match.opp = Math.min(
-      4000,
-      Math.max(
-        100,
-        match.opp + match.game.ratingBefore - match.game.ratingAfter,
-      ),
-    );
+
   const x = (match.game = game(start, [], side));
   Object.assign(x, {
     player: handle,
     opponent: name,
     pool: poolName(t),
+    ranked: match.ranked,
     ratingBefore: rating(t),
     opponentRating: match.opp,
     session: match.sync
@@ -3844,6 +3849,7 @@ function inviteFriend(x, restore) {
     link.send({
       kind: "challenge",
       sync: true,
+      ranked: true,
       rating: rating(t),
       public: !!x.public,
       resume: restore?.session,
@@ -4028,7 +4034,12 @@ function friends() {
   online();
   modal(
     "Friends · " + esc(handle),
-    row("<small id=presence></small>" + sp + logout) +
+    row(
+      "<small id=presence></small>" +
+        sp +
+        btn("Leaderboard", () => leaderboard(), "trophy", "tiny") +
+        logout,
+    ) +
       row(
         btn("Public matchmaking", lobby, "swords") +
           btn("Communication", privacy),
@@ -4063,7 +4074,7 @@ function friends() {
       ) +
       "<div id=found></div>" +
       msg +
-      "<small>Play settings · " +
+      "<small>Rated PvP shows your username, rating and game count to signed-in players.</small><small>Play settings · " +
       esc(time()) +
       " · " +
       (cfg.side === "r" ? "Random" : color(cfg.side)) +
@@ -4320,34 +4331,188 @@ const poolName = (t) => {
             ? "Rapid"
             : "Classical";
 };
+let records = {},
+  stopRatings,
+  boardRequest = 0;
+const waiting = new Map();
 function rating(t) {
-  return (
-    games
-      .filter(
-        (x) => x.pool === poolName(t) && x.ratingAfter && x.player === handle,
-      )
-      .sort((a, b) => b.finished - a.finished)[0]?.ratingAfter || 1200
+  return records[poolName(t)]?.rating ?? 1200;
+}
+function syncRatings() {
+  stopRatings?.();
+  records = {};
+  for (const stop of waiting.values()) stop();
+  waiting.clear();
+  if (view === "Statistics") pages();
+  if (!handle) return;
+  const owner = handle;
+  stopRatings = cloud.watchRatings(
+    (pool, value) => {
+      if (handle !== owner) return;
+      records[pool] = value;
+      if (view === "Statistics") pages();
+      if (queueStop && poolName(queueClock) === pool) postCard();
+      if ($("#myStanding")?.dataset.pool === pool)
+        $("#myStanding").textContent = myStanding(pool);
+    },
+    () => notice("Account ratings are unavailable."),
   );
+  for (const x of games)
+    if (x.player === owner && x.pendingRating) submitGame(x);
 }
 function rateGame(x) {
-  if (!x.pool || x.ratingAfter || x.moves.length < 2) return;
-  const expected = 1 / (1 + 10 ** ((x.opponentRating - x.ratingBefore) / 400));
+  if (!x.pool || !x.session || !x.ranked || x.moves.length < 2 || x.finished)
+    return;
   x.finished = Date.now();
-  x.ratingAfter = Math.max(
-    100,
-    Math.min(
-      4000,
-      Math.round(x.ratingBefore + 32 * ((1 + outcome(x)) / 2 - expected)),
-    ),
+  x.pendingRating = true;
+  submitGame(x);
+}
+async function submitGame(x) {
+  if (!handle || x.player !== handle || waiting.has(x.id)) return;
+  const owner = handle;
+  const fail = () => {
+    waiting.delete(x.id);
+    if (handle === owner)
+      notice("Rating pending. ChessLab will retry on reconnect.");
+  };
+  try {
+    const id = Array.from(
+      new Uint8Array(
+        await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(x.session),
+        ),
+      ),
+      (n) => n.toString(16).padStart(2, "0"),
+    ).join("");
+    if (handle !== owner) return;
+    const r = {
+      pool: x.pool,
+      white: x.me === "w" ? owner : x.opponent,
+      black: x.me === "b" ? owner : x.opponent,
+      score: x.result === "1-0" ? 2 : x.result === "0-1" ? 0 : 1,
+      plies: x.moves.length,
+    };
+    waiting.set(x.id, () => {});
+    const stop = await cloud.settle(
+      id,
+      r,
+      () => {
+        waiting.delete(x.id);
+        if (handle !== owner) return;
+        x.pendingRating = false;
+        x.confirmed = true;
+        persist(x);
+        if (g === x && state === "study") panel();
+      },
+      fail,
+    );
+    if (handle !== owner || !x.pendingRating) stop();
+    else waiting.set(x.id, stop);
+  } catch (e) {
+    fail();
+  }
+}
+window.addEventListener("online", () => {
+  for (const x of games) if (x.pendingRating) submitGame(x);
+});
+function myStanding(p) {
+  const s = records[p];
+  return (
+    handle +
+    " · " +
+    (s ? s.rating + " · " + s.games + " rated games" : "Loading…")
   );
+}
+async function leaderboard(p = poolName(time()), history = [null]) {
+  if (!handle) return friends();
+  const seq = ++boardRequest,
+    owner = handle;
+  const names = ["Bullet", "Blitz", "Rapid", "Classical", "Daily", "Unlimited"];
+  const index = history.length - 1;
+  modal(
+    "Global leaderboard",
+    row(
+      select(names, p, (n) => leaderboard(n)) +
+        sp +
+        btn("Refresh", () => leaderboard(p), "refresh-cw", "tiny"),
+    ) +
+      '<b id=myStanding data-pool="' +
+      p +
+      '">' +
+      esc(myStanding(p)) +
+      '</b><small>Confirmed PvP results · 1200 starting rating · ties ordered by username</small><div id=standings class="scroll" style="max-height:44vh">Loading…</div><div id=rankPages></div>',
+  );
+  const box = $("#standings");
+  try {
+    const { rows, cursor } = await cloud.leaders(p, history[index]);
+    if (seq !== boardRequest || !box.isConnected || owner !== handle) return;
+    box.innerHTML = rows.length
+      ? '<table style="width:100%;text-align:left;border-spacing:0 .6em;font-variant-numeric:tabular-nums"><thead><tr><th>#</th><th>Player</th><th>Rating</th><th>Games</th></tr></thead><tbody>' +
+        rows
+          .map(
+            (x, i) =>
+              "<tr " +
+              (x.name === handle
+                ? 'style="font-weight:800;background:#72b67633"'
+                : "") +
+              "><td>" +
+              (index * 50 + i + 1) +
+              "</td><td>" +
+              esc(x.name) +
+              (x.name === handle ? " · You" : "") +
+              "</td><td>" +
+              x.rating +
+              "</td><td>" +
+              x.games +
+              "</td></tr>",
+          )
+          .join("") +
+        "</tbody></table>"
+      : index
+        ? "End of standings."
+        : "No rated " + p + " games yet.";
+    $("#rankPages").innerHTML = row(
+      (index
+        ? btn("Previous", () => leaderboard(p, history.slice(0, -1)))
+        : "") +
+        sp +
+        (rows.length === 50
+          ? btn("Next", () => leaderboard(p, [...history, cursor]))
+          : ""),
+    );
+    paint();
+  } catch {
+    box.textContent =
+      "Could not load standings. Check your connection and refresh.";
+  }
 }
 function ratingsPanel() {
   const recent = (cfg.sessions || []).slice(-20);
   return (
-    '<div class="card stack"><h3>Local PvP ratings</h3><small>Peer-reported opponents · provisional from 1200 · games with at least two plies</small>' +
-    ["1 + 0", "3 + 0", "10 + 0", "30 + 0", "1 day", "Unlimited"]
-      .map((t) => row(poolName(t) + sp + rating(t)))
-      .join("") +
+    '<div class="card stack"><h3>Account ratings</h3>' +
+    (handle
+      ? "<small>" +
+        esc(handle) +
+        " · Both apps automatically confirm results after at least two plies. New pools start at 1200.</small>" +
+        ["Bullet", "Blitz", "Rapid", "Classical", "Daily", "Unlimited"]
+          .map((p) =>
+            row(
+              btn(p, () => leaderboard(p), "trophy", "tiny") +
+                sp +
+                (records[p]
+                  ? records[p].rating + " · " + records[p].games + " games"
+                  : "Loading…"),
+            ),
+          )
+          .join("")
+      : "<small>Sign in to sync your ratings across devices.</small>") +
+    btn(
+      handle ? "Global leaderboard" : "Sign in for standings",
+      () => leaderboard(),
+      "trophy",
+      "primary",
+    ) +
     "<small>Training · " +
     recent.filter((x) => x.first).length +
     " first tries solved in " +
@@ -4355,6 +4520,7 @@ function ratingsPanel() {
     " recent drills</small></div>"
   );
 }
+
 function quitQueue() {
   if (!queueStop) return;
   queueStop();
@@ -4391,7 +4557,7 @@ function lobby() {
       poolName(queueClock) +
       " · " +
       rating(queueClock) +
-      " local rating</p><small>Join to share your username, range, rating, time control and connection ID with signed-in players. Both players must accept a direct peer connection. Closing this window leaves the pool. Stale listings expire from view after 75 seconds.</small>" +
+      " account rating</p><small>Join to share your username, range, rating, time control and connection ID with signed-in players. Games count toward global standings. Both players must accept a direct peer connection. Closing this window leaves the pool. Stale listings expire from view after 75 seconds.</small>" +
       block(
         "Rating range ±",
         select([100, 200, 400, 4000], cfg.range || 200, (v) => {

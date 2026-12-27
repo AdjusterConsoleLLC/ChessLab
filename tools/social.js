@@ -1,3 +1,4 @@
+import { standings } from "./ratings.js";
 import { initializeApp } from "firebase/app";
 import {
   initializeAuth,
@@ -153,6 +154,7 @@ export function connect(config, local, notify, error) {
     return n;
   };
   return {
+    ...standings(db, () => me),
     blocks: (fn) =>
       onSnapshot(
         collection(db, "cl_blocks", me, "users"),

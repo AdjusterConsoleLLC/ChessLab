@@ -335,10 +335,39 @@ try {
     [q, 1216],
   ])
     await page.waitForFunction(
-      (n) => window.desktop.games().some((x) => x.ratingAfter === n),
+      () => window.desktop.games().some((x) => x.confirmed),
       r,
     );
   console.log("Time pool rating passed");
+  await q.reload();
+  await click(q, "Friends");
+  await q.waitForSelector('#presence:text("Online")');
+  await click(q, "Leaderboard");
+  await q.waitForSelector('#myStanding:text("1216")');
+  await q
+    .locator("#standings tr")
+    .filter({ hasText: "anna" + stamp })
+    .filter({ hasText: "1184" })
+    .first()
+    .waitFor();
+  await q.locator("dialog select").selectOption({ label: "Blitz" });
+  await q.waitForSelector('#myStanding:text("1200")');
+  console.log("Leaderboard and account reload passed");
+  const fresh = await launch("Fresh");
+  await click(fresh, "Friends");
+  await fresh.fill("#email", "bob" + stamp + "@example.com");
+  await fresh.fill("#password", "ChessTest" + stamp);
+  await click(fresh, "Sign in");
+  await fresh.waitForSelector('#presence:text("Online")');
+  await click(fresh, "Leaderboard");
+  await fresh.waitForSelector('#myStanding:text("1216")');
+  if (await fresh.evaluate(() => desktop.games().length))
+    throw Error("Expected empty local history");
+  await fresh.keyboard.press("Escape");
+  await click(fresh, "Statistics");
+  await click(fresh, "Rapid");
+  await fresh.waitForSelector('#myStanding:text("1216")');
+  console.log("Cross-device account standings passed");
   if (process.env.TEST_MODEL) {
     await click(q, "Components");
     await q.selectOption("#tier", "light");

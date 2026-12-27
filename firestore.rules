@@ -7,6 +7,46 @@ service cloud.firestore {
   function signed(){return request.auth != null;}
   function mine(){return get(/databases/$(database)/documents/cl_accounts/$(request.auth.uid)).data.name;}
   function accepted(id){return exists(/databases/$(database)/documents/cl_links/$(id)) && get(/databases/$(database)/documents/cl_links/$(id)).data.accepted;}
+  // Private two-party result receipts authorize exactly one atomic pair of public standings.
+  function validPool(p){return p in ['Bullet','Blitz','Rapid','Classical','Daily','Unlimited'];}
+  function standing(p,n){return /databases/$(database)/documents/cl_ratings/$(p)/players/$(n);}
+  function prior(p,n){return exists(standing(p,n)) ? get(standing(p,n)).data : {'rating':1200,'games':0};}
+  function resultPath(id){return /databases/$(database)/documents/cl_results/$(id);}
+  function correct(p,n,before,rating,id){
+    let after=getAfter(standing(p,n)).data;
+    return after.last==id && after.games==before.games+1 && after.rating==(rating<100?100:(rating>4000?4000:rating));
+  }
+  function scores(r,id){
+    let w=prior(r.pool,r.white);
+    let b=prior(r.pool,r.black);
+    let delta=math.round(32 * (r.score / 2.0 - 1.0 / (1.0 + math.pow(10.0,(b.rating - w.rating) / 400.0))));
+    return correct(r.pool,r.white,w,w.rating+delta,id) && correct(r.pool,r.black,b,b.rating-delta,id);
+  }
+  match /cl_results/{id} {
+    function participant(r){return mine() in [r.white,r.black];}
+    function valid(r){
+      return id.matches('^[a-f0-9]{64}$') && r.keys().hasOnly(['white','black','pool','score','by','done','plies']) &&
+        participant(r) && r.by==mine() && r.done==false && validPool(r.pool) && r.white!=r.black &&
+        r.white.matches('^[a-z][a-z0-9_]{2,23}$') && r.black.matches('^[a-z][a-z0-9_]{2,23}$') &&
+        r.plies is int && r.plies>=2 && r.plies<=20000 && r.score is int && r.score in [0,1,2] &&
+        exists(/databases/$(database)/documents/cl_names/$(r.white)) && exists(/databases/$(database)/documents/cl_names/$(r.black));
+    }
+    allow get: if signed() && (resource==null || participant(resource.data));
+    allow create: if signed() && valid(request.resource.data);
+    allow update: if signed() && participant(resource.data) && resource.data.by!=mine() &&
+      !resource.data.done && request.resource.data.done==true && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done']) &&
+      scores(resource.data,id);
+  }
+  match /cl_ratings/{pool}/players/{name} {
+    function authorized(s){
+      let r=get(resultPath(s.last)).data;
+      return r.pool==pool && name in [r.white,r.black] && !r.done && getAfter(resultPath(s.last)).data.done==true;
+    }
+    allow get: if signed() && validPool(pool);
+    allow list: if signed() && validPool(pool) && request.query.limit<=50;
+    allow create,update: if signed() && request.resource.data.keys().hasOnly(['rating','games','last']) &&
+       request.resource.data.rating is int && request.resource.data.games is int && request.resource.data.last.matches('^[a-f0-9]{64}$') && authorized(request.resource.data);
+  }
   match /cl_accounts/{uid} {
    allow get: if signed() && uid==request.auth.uid;
    allow create: if signed() && uid==request.auth.uid && request.resource.data.keys().hasOnly(['name']) &&

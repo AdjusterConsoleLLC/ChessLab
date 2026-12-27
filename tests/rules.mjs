@@ -1,3 +1,4 @@
+import { standings, pools } from "../tools/ratings.js";
 import {
   initializeTestEnvironment,
   assertFails,
@@ -78,6 +79,56 @@ try {
   await assertFails(updateDoc(report(a), { reason: "Stalling" }));
   console.log("Queue ownership, private blocks, reports and validation passed");
   console.log("Friend access rules passed");
+  const table = (d, n) => doc(d, "cl_ratings", "Rapid", "players", n);
+  const id = crypto.randomUUID().replaceAll("-", "").repeat(2);
+  const result = (d) => doc(d, "cl_results", id);
+  const game = {
+    pool: "Rapid",
+    white: names[0],
+    black: names[1],
+    score: 2,
+    plies: 4,
+  };
+  const claim = { ...game, by: names[0], done: false };
+  await assertFails(setDoc(result(c), claim));
+  await assertSucceeds(setDoc(result(a), claim));
+  await assertFails(getDoc(result(c)));
+  const settle = (db, r = 1216) => {
+    const batch = writeBatch(db);
+    batch.update(result(db), { done: true });
+    batch.set(table(db, names[0]), { rating: r, games: 1, last: id });
+    batch.set(table(db, names[1]), { rating: 1184, games: 1, last: id });
+    return batch.commit();
+  };
+  await assertFails(settle(a));
+  await assertFails(settle(c));
+  await assertFails(settle(b, 3900));
+  await assertFails(updateDoc(result(b), { done: true }));
+  await assertSucceeds(settle(b));
+  await assertFails(settle(b));
+  await assertFails(updateDoc(table(a, names[0]), { rating: 4000 }));
+  const players = [a, b, c].map((d, i) => standings(d, () => names[i]));
+  for (const pool of pools) {
+    const key = crypto.randomUUID().replaceAll("-", "").repeat(2);
+    const data = { ...game, pool, score: 0 };
+    const fail = (e) => {
+      throw e;
+    };
+    const stop = await players[0].settle(key, data, () => {}, fail);
+    await players[1].settle(key, data, () => {}, fail);
+    stop();
+    await players[1].settle(key, data, () => {}, fail);
+    const page = await players[2].leaders(pool);
+    const item = page.rows.find((x) => x.name === names[1]);
+    if (
+      item.games !== (pool === "Rapid" ? 2 : 1) ||
+      item.rating !== (pool === "Rapid" ? 1201 : 1216)
+    )
+      throw Error(JSON.stringify(item));
+  }
+  console.log(
+    "All six standings, independent totals, authorization, correct Elo and replay protection passed",
+  );
 } finally {
   await env.cleanup();
 }
