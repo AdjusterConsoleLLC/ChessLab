@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>ChessLab</title
+  ><link rel="manifest" href="manifest.webmanifest" /><link
+    rel="icon"
+    href="logo.svg"
+  /><link rel="stylesheet" href="chessground.base.css" /><link
+    rel="stylesheet"
+    href="chessground.brown.css"
+  /><link rel="stylesheet" href="chessground.cburnett.css" /><link
+    rel="stylesheet"
+    href="set.css"
+  /><link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="appearance.css" />
+  <body>
+    <aside id="side"></aside>
+    <main>
+      <header id="head"></header>
+      <article id="layout">
+        <section id="arena">
+          <div id="top"></div>
+          <div id="boardRow">
+            <div id="evaluation" hidden>
+              <div id="whiteFill"></div>
+              <strong id="evalText"></strong>
+            </div>
+            <div id="surface">
+              <div id="board"></div>
+              <div id="moveBadge" hidden></div>
+            </div>
+          </div>
+          <div id="bottom"></div>
+        </section>
+        <section id="panel"></section>
+      </article>
+      <div id="page"></div>
+    </main>
+    <dialog></dialog>
+    <div id="toast" hidden></div>
+    <script src="lucide.min.js"></script>
+    <script src="peerjs.min.js"></script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

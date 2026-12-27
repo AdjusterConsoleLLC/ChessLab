@@ -1,0 +1,38 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed(){return request.auth != null;}
+  function mine(){return get(/databases/$(database)/documents/cl_accounts/$(request.auth.uid)).data.name;}
+  function accepted(id){return exists(/databases/$(database)/documents/cl_links/$(id)) && get(/databases/$(database)/documents/cl_links/$(id)).data.accepted;}
+  match /cl_accounts/{uid} {
+   allow get: if signed() && uid==request.auth.uid;
+   allow create: if signed() && uid==request.auth.uid && request.resource.data.keys().hasOnly(['name']) &&
+    request.resource.data.name.matches('^[a-z][a-z0-9_]{2,23}$') &&
+    getAfter(/databases/$(database)/documents/cl_names/$(request.resource.data.name)).data.uid==uid;
+  }
+  match /cl_names/{name} {
+   allow get: if signed();
+   allow create: if signed() && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid==request.auth.uid &&
+    getAfter(/databases/$(database)/documents/cl_accounts/$(request.auth.uid)).data.name==name;
+  }
+  match /cl_links/{id} {
+   function participant(){return signed() && (resource.data.sender==mine() || resource.data.recipient==mine());}
+   allow read,delete: if participant();
+   allow create: if signed() && request.resource.data.keys().hasOnly(['sender','recipient','accepted']) &&
+    request.resource.data.sender==mine() && request.resource.data.recipient!=mine() && request.resource.data.accepted==false &&
+    request.resource.data.recipient.matches('^[a-z][a-z0-9_]{2,23}$') &&
+    exists(/databases/$(database)/documents/cl_names/$(request.resource.data.recipient)) &&
+    id==mine()+'~'+request.resource.data.recipient &&
+    !existsAfter(/databases/$(database)/documents/cl_links/$(request.resource.data.recipient+'~'+mine()));
+   allow update: if signed() && resource.data.recipient==mine() && resource.data.accepted==false &&
+    request.resource.data.accepted==true && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['accepted']);
+  }
+  match /cl_presence/{name} {
+   allow get: if signed() && (mine()==name || accepted(mine()+'~'+name) || accepted(name+'~'+mine()));
+   allow create,update: if signed() && mine()==name && request.resource.data.keys().hasOnly(['peer','busy','seen']) &&
+    request.resource.data.seen==request.time && request.resource.data.busy is bool &&
+    request.resource.data.peer.matches('^chesslab-[a-f0-9-]{36}$');
+   allow delete: if signed() && mine()==name;
+  }
+ }
+}

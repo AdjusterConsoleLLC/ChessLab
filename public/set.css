@@ -1,0 +1,12 @@
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.white.pawn {background-image:url(wP.svg)}
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.white.knight {background-image:url(wN.svg)}
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.white.bishop {background-image:url(wB.svg)}
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.white.rook {background-image:url(wR.svg)}
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.white.queen {background-image:url(wQ.svg)}
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.white.king {background-image:url(wK.svg)}
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.black.pawn {background-image:url(bP.svg)}
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.black.knight {background-image:url(bN.svg)}
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.black.bishop {background-image:url(bB.svg)}
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.black.rook {background-image:url(bR.svg)}
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.black.queen {background-image:url(bQ.svg)}
+ :is(body.merida .cg-wrap:not(.piecePreview),.piecePreview.merida) piece.black.king {background-image:url(bK.svg)}

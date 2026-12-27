@@ -1,0 +1,280 @@
+/* Artwork shared by the board, captured pieces, previews and promotion. */
+.cg-wrap piece.king {
+  --file: 0%;
+}
+.cg-wrap piece.queen {
+  --file: 20%;
+}
+.cg-wrap piece.rook {
+  --file: 40%;
+}
+.cg-wrap piece.bishop {
+  --file: 60%;
+}
+.cg-wrap piece.knight {
+  --file: 80%;
+}
+.cg-wrap piece.pawn {
+  --file: 100%;
+}
+.cg-wrap piece.black {
+  --row: 100%;
+}
+body.customArt .cg-wrap:not(.piecePreview) piece,
+.cg-wrap.piecePreview.sprite piece {
+  background-image: var(--art);
+  background-size: 600% 200%;
+  background-position: var(--file) var(--row, 0%);
+  background-repeat: no-repeat;
+}
+#board cg-board,
+.boardPreview {
+  background-image:
+    var(--texture, none),
+    conic-gradient(
+      var(--dark, #779657) 25%,
+      var(--pale, #eeeed2) 0 50%,
+      var(--dark, #779657) 0 75%,
+      var(--pale, #eeeed2) 0
+    );
+  background-size:
+    cover,
+    25% 25%;
+  background-position:
+    center,
+    0 0;
+  background-blend-mode: overlay, normal;
+}
+dialog.promotion[open] {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  width: var(--unit);
+  max-height: 100dvh;
+  max-width: none;
+  background: #f6f4eb;
+  border-radius: 8px;
+  box-shadow: 0 5px 22px #0008;
+  overflow: hidden;
+}
+dialog.promotion.up[open] {
+  flex-direction: column-reverse;
+}
+dialog.promotion::backdrop {
+  background: #0003;
+}
+.promotion button {
+  position: relative;
+  padding: 0;
+  width: var(--unit);
+  height: var(--unit);
+  background: none;
+  flex: none;
+  border: none;
+  border-radius: 0;
+}
+.promotion button:is(:hover, :focus-visible) {
+  background: #b2db87;
+  outline: 0;
+  filter: none;
+}
+.promotion button span {
+  position: absolute;
+  clip-path: inset(100%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.promotion.cg-wrap button piece {
+  position: static;
+  width: 92%;
+  height: 92%;
+  display: block;
+}
+dialog:has(.settingsTabs) {
+  width: min(94vw, 790px);
+  max-height: 96dvh;
+  padding: clamp(10px, 2.5vh, 22px);
+  overflow: visible;
+}
+dialog:has(.settingsTabs) > hr {
+  display: none;
+}
+dialog:has(.settingsTabs) > .stack {
+  gap: clamp(8px, 1.6vh, 16px);
+  margin-top: 8px;
+}
+.settingsTabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg);
+  border-radius: 10px;
+}
+.settingsTabs button {
+  flex: 1;
+  padding: 9px 1px;
+  color: var(--mut);
+  background: none;
+  border: 0;
+  font-size: 14px;
+}
+.settingsTabs .active {
+  background: var(--field);
+  color: var(--fg);
+}
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: clamp(6px, 1.2vh, 12px);
+}
+button.sample {
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.sample.active {
+  box-shadow: inset 0 0 0 2px var(--green);
+  color: var(--fg);
+}
+.boardPreview,
+.piecePreview.cg-wrap {
+  border-radius: 6px;
+  width: 100%;
+  height: min(108px, calc((95dvh - 240px) / var(--rows) - 44px));
+}
+.boardPreview {
+  display: block;
+  background-size:
+    cover,
+    calc(50% / 2) 50%;
+}
+.piecePreview.cg-wrap {
+  background: #9ea6a4;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  justify-items: center;
+  container-type: size;
+}
+.piecePreview.cg-wrap piece {
+  position: static;
+  display: block;
+  width: min(16.6cqw, 49cqh);
+  height: min(16.6cqw, 49cqh);
+  will-change: auto;
+}
+.pageControls {
+  gap: 6px;
+}
+.pageControls input[type="color"] {
+  width: 34px;
+  height: 32px;
+  padding: 2px;
+}
+.prefGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 24px;
+  row-gap: 4px;
+}
+.prefGrid label {
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--fg);
+  font-size: 14px;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.prefGrid input {
+  flex: none;
+}
+.bgButton {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--field);
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--fg);
+}
+.bgButton input {
+  position: absolute;
+  clip-path: inset(100%);
+  width: 1px;
+  height: 1px;
+}
+.bgButton:focus-within {
+  outline: 2px solid var(--green);
+}
+@media (max-width: 619px) {
+  .settingsTabs button {
+    font-size: clamp(10px, 3vw, 13px);
+  }
+  .prefGrid {
+    column-gap: 12px;
+  }
+  .prefGrid label {
+    font-size: 13px;
+  }
+  .pageControls {
+    gap: 3px;
+  }
+  .pageControls .flat {
+    padding: 5px;
+  }
+}
+@media (max-height: 510px) {
+  dialog:has(.settingsTabs) {
+    padding: 8px 12px;
+  }
+  dialog:has(.settingsTabs) > .row {
+    height: 30px;
+  }
+  dialog:has(.settingsTabs) > .stack {
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .prefGrid label {
+    padding: 1px 0;
+  }
+  .settingsTabs button {
+    padding: 4px 0;
+  }
+  .boardPreview,
+  .piecePreview.cg-wrap {
+    height: clamp(38px, calc(95dvh - 193px), 100px);
+  }
+  dialog:has(.settingsTabs) select {
+    padding: 4px;
+  }
+  dialog:has(.settingsTabs) label {
+    margin: 0;
+  }
+}
+@media (max-height: 600px) {
+  dialog:has(#speedLabel) {
+    padding: 8px 14px;
+    max-height: 97dvh;
+  }
+  dialog:has(#speedLabel) > .stack {
+    gap: 4px;
+  }
+  dialog:has(#speedLabel) hr {
+    margin: 3px;
+  }
+  dialog:has(#speedLabel) button {
+    padding: 4px;
+  }
+}

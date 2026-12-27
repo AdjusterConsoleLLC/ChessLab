@@ -1,0 +1,918 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  --bg: #1b1c1e;
+  --side: #141517;
+  --card: #25272a;
+  --field: #333539;
+  --fg: #f5f5f3;
+  --mut: #b0b2b5;
+  --line: #ffffff13;
+  --green: #9dd46b;
+  margin: 0;
+  background: var(--bg) center/cover fixed;
+  color: var(--fg);
+  font:
+    15px/1.45 "Segoe UI",
+    sans-serif;
+  display: flex;
+}
+body.light {
+  --bg: #eeefeb;
+  --side: #fff;
+  --fg: #262827;
+  --card: white;
+  --field: #edefeb;
+  --mut: #5f6564;
+  --line: #0002;
+  --green: #72b54a;
+}
+aside {
+  width: 212px;
+  padding: 27px 14px 18px;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  background: var(--side);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+main {
+  width: 100%;
+  min-width: 0;
+  padding: 0 3.2vw 24px;
+}
+header,
+article,
+#page {
+  max-width: 1200px;
+  margin: auto;
+}
+header,
+.row,
+#top,
+#bottom,
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header {
+  height: clamp(62px, 10vh, 100px);
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 26px;
+  letter-spacing: -0.8px;
+}
+h2 {
+  font-size: 21px;
+}
+h3 {
+  font-size: 17px;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  background: var(--field);
+  border: 1px solid var(--line);
+  padding: 10px 13px;
+  border-radius: 9px;
+  min-width: 0;
+}
+input,
+select,
+textarea {
+  width: 100%;
+  accent-color: var(--green);
+}
+input[type="range"] {
+  padding: 0;
+  cursor: pointer;
+}
+input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+}
+button {
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition:
+    filter 0.15s,
+    background 0.15s;
+}
+button:hover {
+  filter: brightness(1.19);
+  background-color: color-mix(in srgb, var(--fg) 10%, var(--field));
+}
+button:disabled {
+  opacity: 0.45;
+}
+svg {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+  flex: none;
+}
+aside button,
+.flat {
+  background: none;
+  border-color: transparent;
+  color: var(--mut);
+  padding: 9px;
+}
+aside button {
+  justify-content: flex-start;
+  padding: 12px 15px;
+  gap: 15px;
+  font-size: 16px;
+}
+aside .active,
+.active {
+  background: #8bc75220;
+  border-color: #a6e46955;
+  color: var(--green);
+}
+aside .active {
+  border-color: transparent;
+}
+.brand {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -1px;
+  margin: 0 11px 28px;
+}
+.brand img {
+  width: 36px;
+}
+.grow {
+  flex: 1;
+}
+.muted,
+small,
+label {
+  color: var(--mut);
+}
+small,
+label {
+  font-size: 13px;
+}
+label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.green,
+.brand b {
+  color: var(--green);
+}
+hr {
+  border: none;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  margin: 10px 0;
+}
+article {
+  display: flex;
+  gap: clamp(18px, 2.4vw, 40px);
+  align-items: flex-start;
+  justify-content: center;
+}
+#arena {
+  width: min(var(--size, 780px), calc(89dvh - 132px));
+  min-width: 0;
+}
+#board {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 7px;
+  overflow: hidden;
+  box-shadow: 0 6px 25px #0002;
+}
+cg-board {
+  background: conic-gradient(
+      var(--dark, #779655) 25%,
+      var(--pale, #eeeed2) 0 50%,
+      var(--dark, #779655) 0 75%,
+      var(--pale, #eeeed2) 0
+    )
+    0 0/25% 25%;
+}
+#board coords {
+  opacity: 1;
+  z-index: 5;
+  font:
+    800 clamp(10px, 2.1cqw, 15px)/1 "Segoe UI",
+    sans-serif;
+}
+#board coords.ranks {
+  left: 3px;
+  top: 2px;
+}
+#board coords.files {
+  left: -3px;
+  bottom: 2px;
+  text-align: right;
+  height: 1em;
+}
+#board coords coord {
+  flex: 1 0 0;
+  transform: none;
+  color: var(--paleInk, #000);
+  text-shadow: 0 0 2px var(--pale, #eeeed2);
+}
+#board.orientation-white coords coord:nth-child(odd),
+#board.orientation-black coords coord:nth-child(even) {
+  color: var(--darkInk, #fff);
+  text-shadow:
+    0 1px 2px #000,
+    0 0 2px #0008;
+}
+.gameResult.won {
+  color: #9cdf78;
+}
+.gameResult.lost {
+  color: #ff8585;
+}
+.light .gameResult.won {
+  color: #25661b;
+}
+.light .gameResult.lost {
+  color: #ae252c;
+}
+button.loved .lucide-heart {
+  color: #ff424e;
+  fill: currentColor;
+}
+.cg-wrap piece {
+  filter: drop-shadow(0 2px 1px #0003);
+}
+#top,
+#bottom {
+  height: 61px;
+  font-size: 16px;
+}
+.avatar {
+  width: 41px;
+  height: 41px;
+  border-radius: 9px;
+  background: #51665e;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.avatar img {
+  width: 100%;
+}
+.avatar svg {
+  width: 29px;
+  height: 29px;
+}
+.clock {
+  font: bold 21px monospace;
+  padding: 8px 14px;
+  border-radius: 7px;
+  background: #101113;
+  color: #ddd;
+}
+.white {
+  background-color: transparent;
+}
+.clock.white {
+  background: #eee;
+  color: #252625;
+}
+#panel,
+.card,
+dialog {
+  background: var(--card);
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  padding: 21px;
+  color: inherit;
+}
+#panel {
+  width: clamp(315px, 31vw, 400px);
+  flex: none;
+  margin-top: 8px;
+  display: grid;
+  gap: 17px;
+  max-height: 88dvh;
+  overflow: auto;
+}
+#panel > * {
+  min-width: 0;
+}
+.tabs {
+  background: var(--bg);
+  border-radius: 11px;
+  padding: 4px;
+  display: flex;
+  gap: 4px;
+}
+.tabs button,
+.equal > * {
+  flex: 1;
+}
+.tabs button {
+  background: none;
+  border: 0;
+  color: var(--mut);
+}
+.tabs .active {
+  background: var(--field);
+  color: var(--fg);
+  box-shadow: 0 1px 5px #0002;
+}
+.hero {
+  background:
+    linear-gradient(90deg, #1110 15%, #162829df 63%),
+    url(land.svg) center/cover;
+  display: flex;
+  align-items: center;
+  border-radius: 12px;
+  overflow: hidden;
+  color: white;
+  gap: 8px;
+  min-height: 112px;
+}
+.hero img {
+  width: 40%;
+  align-self: end;
+}
+.hero small {
+  color: #d0dcd7;
+}
+.hero h2 {
+  font-size: 24px;
+}
+.hero button {
+  margin-left: auto;
+  margin-right: 8px;
+  color: white;
+  background: #ffffff20;
+}
+.primary {
+  background: var(--green);
+  color: #17210f;
+  border: 0;
+  box-shadow: 0 4px #588b37;
+  padding: 14px;
+  font-size: 17px;
+  margin-bottom: 5px;
+  width: 100%;
+}
+.primary:hover {
+  background: var(--green);
+}
+.stack {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr));
+  gap: 16px;
+}
+.wrap {
+  flex-wrap: wrap;
+}
+.end {
+  justify-content: space-between;
+}
+.wide {
+  width: 100%;
+}
+.tiny {
+  font-size: 13px;
+  padding: 6px 9px;
+}
+.moves {
+  max-height: 180px;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: 36px 1fr 1fr;
+  align-items: center;
+}
+.moves button {
+  padding: 5px;
+  background-color: transparent;
+  border: none;
+}
+.moves .active {
+  background: #97ce6233;
+}
+.scroll {
+  max-height: 42vh;
+  overflow: auto;
+}
+dialog {
+  width: min(94vw, 510px);
+  max-height: 90vh;
+}
+dialog::backdrop {
+  background: #0009;
+}
+#toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 15px 22px;
+  background: #e7f4d7;
+  color: #192415;
+  border-radius: 10px;
+  z-index: 1000;
+}
+[hidden] {
+  display: none !important;
+}
+.plot {
+  width: 100%;
+  height: 95px;
+  background: linear-gradient(#171819 50%, #979b92 50%);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.plot polyline {
+  stroke: #9cdf61;
+  fill: none;
+  stroke-width: 3;
+  vector-effect: non-scaling-stroke;
+}
+details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+details[open] summary {
+  margin-bottom: 12px;
+}
+.rating {
+  color: var(--green);
+  background: #94ce631c;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-weight: bold;
+}
+.swatch {
+  font-size: 22px;
+  line-height: 1;
+}
+.edit {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+}
+.edit button {
+  border-radius: 0;
+  padding: 0;
+  aspect-ratio: 1;
+  font-size: 24px;
+  color: black;
+}
+.edit button:nth-child(odd) {
+  background: #abc189;
+}
+.edit button:nth-child(even) {
+  background: #eeeed2;
+}
+@media (max-width: 1120px) {
+  aside {
+    width: 70px;
+    padding: 22px 8px;
+  }
+  aside span,
+  .brand div {
+    display: none;
+  }
+  .brand {
+    margin: 0 auto 20px;
+  }
+  aside button {
+    justify-content: center;
+  }
+  main {
+    padding: 0 2vw 15px;
+  }
+}
+@media (max-width: 800px) {
+  body {
+    display: block;
+  }
+  aside {
+    flex-direction: row;
+    position: static;
+    width: 100%;
+    height: auto;
+    padding: 5px;
+    overflow: auto;
+    gap: 1px;
+  }
+  .brand {
+    margin: 5px;
+  }
+  .brand img {
+    width: 30px;
+  }
+  aside hr {
+    display: none;
+  }
+  aside button {
+    padding: 9px;
+  }
+  article {
+    flex-direction: column !important;
+    align-items: center;
+    gap: 6px;
+  }
+  #arena,
+  #panel {
+    width: min(100%, 600px);
+    max-height: none;
+  }
+  header {
+    height: 55px;
+  }
+  h1 {
+    font-size: 21px;
+  }
+  #top,
+  #bottom {
+    height: 48px;
+  }
+  #panel {
+    padding: 15px;
+  }
+  .avatar {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+#boardRow {
+  display: flex;
+  align-items: stretch;
+  gap: 9px;
+}
+#surface {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  container-type: inline-size;
+}
+#evaluation {
+  width: 26px;
+  position: relative;
+  border-radius: 6px;
+  background: #252628;
+  box-shadow: 0 0 0 1px #85888b66;
+  overflow: hidden;
+  flex: none;
+}
+#whiteFill {
+  position: absolute;
+  width: 100%;
+  height: 50%;
+  bottom: 0;
+  background: #fafaf4;
+  transition: height 0.3s ease;
+}
+#evalText {
+  position: absolute;
+  left: 0;
+  text-align: center;
+  width: 100%;
+  font:
+    700 11px/1.1 "Segoe UI",
+    sans-serif;
+}
+#moveBadge {
+  position: absolute;
+  transform: translate(-72%, -28%);
+  background: #699849;
+  color: #fff;
+  border: 2px solid #ffffffeb;
+  border-radius: 50%;
+  width: clamp(17px, 4.8cqw, 36px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  font:
+    900 clamp(11px, 2.8cqw, 21px)/1 "Segoe UI",
+    sans-serif;
+  letter-spacing: -0.06em;
+  box-shadow: 0 2px 5px #0006;
+  pointer-events: none;
+  z-index: 10;
+}
+#moveBadge[data-kind="Brilliant"] {
+  background: #129586;
+}
+#moveBadge[data-kind="Great"] {
+  background: #397db7;
+}
+#moveBadge[data-kind="Good"] {
+  background: #628ca4;
+}
+#moveBadge[data-kind="Book"] {
+  background: #a57b54;
+}
+#moveBadge[data-kind="Inaccuracy"] {
+  background: #ce9815;
+}
+#moveBadge[data-kind="Mistake"] {
+  background: #db7422;
+}
+#moveBadge[data-kind="Blunder"],
+#moveBadge[data-kind="Missed"] {
+  background: #cb423f;
+}
+#moveBadge[data-kind="Forced"] {
+  background: #626875;
+}
+#commentary {
+  font-size: 14px;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+  background: var(--bg);
+  padding: 14px;
+  border-radius: 12px;
+}
+#commentary h3 {
+  font-size: 15px;
+}
+.coachEntry {
+  padding: 10px 0;
+  color: var(--mut);
+  font-size: 13px;
+}
+.coachEntry:first-of-type {
+  color: var(--fg);
+  font-size: 14px;
+}
+.coachEntry:first-of-type span {
+  color: var(--green);
+}
+.coachEntry + .coachEntry {
+  border-top: 1px solid var(--line);
+}
+.coachEntry:last-child {
+  padding-bottom: 0;
+}
+.coachEntry p {
+  margin-top: 4px;
+}
+@media (max-width: 800px) {
+  #evaluation {
+    width: 22px;
+  }
+  #evalText {
+    font-size: 10px;
+  }
+  #boardRow {
+    gap: 6px;
+  }
+  #head {
+    gap: 3px;
+  }
+  #head .flat {
+    padding: 6px;
+  }
+}
+.voiceOption {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  cursor: pointer;
+  color: var(--fg);
+  font-size: 15px;
+}
+.voiceOption input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.playerInfo {
+  min-width: 0;
+}
+.playerName {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.playerName b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#top .avatar,
+#bottom .avatar,
+.clock {
+  flex: none;
+}
+.captures.cg-wrap {
+  display: flex;
+  align-items: center;
+  height: 20px;
+  padding-left: 1px;
+}
+.captures.cg-wrap piece {
+  position: static;
+  display: block;
+  width: 19px;
+  height: 19px;
+  flex: none;
+  will-change: auto;
+  filter: drop-shadow(0 0 0.75px #aaa);
+}
+.captures piece + piece {
+  margin-left: -5px;
+}
+.captures piece.pawn + piece.pawn,
+.captures piece.rook + piece.rook,
+.captures piece.knight + piece.knight,
+.captures piece.bishop + piece.bishop {
+  margin-left: -10px;
+}
+.captures strong {
+  font-size: 14px;
+  color: var(--mut);
+  margin-left: 6px;
+}
+@media (max-width: 480px) {
+  .captures.cg-wrap piece {
+    width: 16px;
+    height: 16px;
+  }
+  .captures strong {
+    font-size: 12px;
+    margin-left: 3px;
+  }
+  #top,
+  #bottom {
+    gap: 6px;
+  }
+  .clock {
+    padding: 6px;
+    font-size: 17px;
+  }
+}
+#liveCoach {
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 13px;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#liveCoach .row {
+  gap: 6px;
+}
+#liveCoach .flat {
+  padding: 5px;
+}
+#liveFeedback {
+  border-left: 3px solid var(--green);
+  padding-left: 10px;
+}
+#liveFeedback.warning {
+  border-color: #ed9a4f;
+}
+#liveFeedback.warning b {
+  color: #f4a562;
+}
+.light #liveFeedback.warning b {
+  color: #a34700;
+}
+#liveFeedback p {
+  margin: 5px 0;
+}
+#liveChoices .candidate {
+  display: grid;
+  grid-template-columns: 54px 1fr auto;
+  gap: 8px;
+  padding: 8px 0;
+  align-items: start;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+#liveChoices .candidate button {
+  padding: 5px 2px;
+}
+#liveChat {
+  gap: 8px;
+}
+#liveLog {
+  max-height: 210px;
+  overflow: auto;
+}
+#liveLog:empty {
+  display: none;
+}
+#liveLog b,
+#liveLog small {
+  display: block;
+  margin: 4px 0;
+}
+#liveLog p {
+  white-space: pre-wrap;
+  margin-bottom: 10px;
+}
+#liveLog > div + div {
+  border-top: 1px solid var(--line);
+}
+#liveQuestion {
+  padding: 8px;
+}
+#liveStatus {
+  font-size: 12px;
+}
+.conversation {
+  margin: 8px 0;
+  display: grid;
+  gap: 6px;
+}
+.conversation button {
+  white-space: nowrap;
+}
+.conversation .row {
+  flex-wrap: wrap;
+}
+.conversation small {
+  flex: 1;
+  min-width: 100px;
+}
+.conversation .transcript {
+  white-space: pre-line;
+  max-height: 138px;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.conversation .transcript:empty,
+#liveCoach .transcript {
+  display: none;
+}
+.moveCell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#moveBadge.bookControl {
+  cursor: pointer;
+  pointer-events: auto;
+}
+button.bookControl {
+  font: inherit;
+  padding: 2px 4px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+button.bookControl:hover {
+  background: var(--field);
+}
+#moveBadge.bookControl:is(:hover, :focus-visible)::after {
+  content: attr(title);
+  position: absolute;
+  bottom: 115%;
+  background: #151718;
+  color: #fff;
+  box-shadow: 0 3px 10px #0004;
+  letter-spacing: 0;
+  font:
+    600 14px/1.35 "Segoe UI",
+    sans-serif;
+  padding: 8px 12px;
+  border-radius: 8px;
+  pointer-events: none;
+  width: max-content;
+  max-width: min(245px, 45cqw);
+  text-align: center;
+}
+#moveBadge.bookControl[data-edge="left"]::after {
+  left: 0;
+}
+#moveBadge.bookControl[data-edge="right"]::after {
+  right: 0;
+}

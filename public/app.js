@@ -1,0 +1,3911 @@
+import { connect } from "./social.js";
+const localStorage = new Proxy(window.desktop.prefs(), {
+  set(o, k, v) {
+    desktop.save(k, String(v));
+    o[k] = String(v);
+    return true;
+  },
+});
+import { Chess, DEFAULT_POSITION as start, validateFen } from "./chess.js";
+import * as db from "./db.js";
+import {
+  book,
+  lines,
+  load,
+  opening,
+  idea,
+  engine,
+  grade,
+  value,
+} from "./engine.js";
+import { Chessground } from "./cg/chessground.js";
+import { stopVoice, speak, unlockVoice } from "./voice.js";
+import { materialRows } from "./material.js";
+import { createLiveCoach } from "./live-coach.js";
+import { conversation } from "./conversation.js";
+import { spokenMove } from "./spoken-move.js";
+import { promote } from "./promote.js";
+import {
+  designs,
+  palettes,
+  textures,
+  roles,
+  artwork,
+  surface,
+} from "./styles.js";
+
+function toggleVoice() {
+  cfg.readCoach = !cfg.readCoach;
+  if (cfg.readCoach) {
+    cfg.silent = false;
+    unlockVoice();
+    currentReview.spoken = null;
+  } else stopVoice();
+  save();
+  shell();
+  panel();
+}
+function replayNote() {
+  if (!currentReview?.speech) return notice("Waiting for the coach…");
+  if (cfg.silent) return notice("Unmute sound to hear the coach.");
+  unlockVoice();
+  readNote(currentReview.speech);
+}
+function readNote(text) {
+  if (mic.enabled) return;
+  speak(text, notice, cfg.voice, cfg.speed);
+}
+const mic = conversation({
+  allowed: () =>
+    !cfg.silent &&
+    ((botMatch() && cfg.liveCoach) || (state === "study" && cfg.commentary)),
+  notify: (t) => notice(t),
+  read: (text) => speak(text, notice, cfg.voice, cfg.speed),
+  positionKey: () => c.fen(),
+  ask: async (question, signal, heardAt) => {
+    const command = spokenMove(c, question);
+    if (command) {
+      if (heardAt !== c.fen())
+        return "The position changed. Please repeat your move.";
+      if ($("dialog[open]")) return "Close the dialog before playing a move.";
+      if (botMatch()) {
+        if (paused) return "Resume the game before playing a move.";
+        if (c.turn() !== g.me) return "Wait for your turn.";
+      } else if (state !== "study") return;
+      if (c.isGameOver()) return "This position is finished.";
+      if (command.error) return command.error;
+      const m = command.move;
+      ground.cancelMove();
+      move(m.from, m.to, m.promotion);
+      return "Played " + m.san + ".";
+    }
+    if (botMatch() && liveCoach) return liveCoach.askVoice(question, signal);
+    if (state !== "study") return;
+    if (/^(?:next|previous|back)(?: move)?[.!?]?$/i.test(question)) {
+      const next = ply + (/^next/i.test(question) ? 1 : -1);
+      if (branch || next < 0 || next > g.moves.length)
+        return "There are no more moves in that direction.";
+      jump(next);
+      return next
+        ? "After " +
+            g.moves[next - 1] +
+            ". " +
+            (currentReview.notes[0]?.text || "")
+        : "Starting position.";
+    }
+    const review = currentReview;
+    const moves = review.moves;
+    const last = moves.at(-1);
+    const past =
+      last &&
+      /\b(last|previous|why did|why was|mistake|blunder|just played)\b/i.test(
+        question,
+      );
+    const lines = c.isGameOver()
+      ? []
+      : variations.length
+        ? variations
+        : await quickLines(review.fen);
+    if (review !== currentReview || signal.aborted) return;
+    const note = review.notes[0];
+    const history = note
+      ? last.san +
+        " was " +
+        note.r.tag.split(" ").slice(1).join(" ") +
+        ". " +
+        note.text
+      : "";
+    const options = lines.map(
+      (x) => x.line[0] + ". " + idea(review.fen, x.line[0]),
+    );
+    const alt =
+      /\b(another|other|second|alternative|instead|else)\b/i.test(question) &&
+      options.length > 1;
+    const fact =
+      past && history
+        ? history
+        : options.length
+          ? (alt
+              ? "Another option is "
+              : (c.turn() === "w" ? "White" : "Black") + " can play ") +
+            options[alt ? 1 : 0]
+          : history || "This game is over.";
+    if (/repeat|read (the |that )?note/i.test(question))
+      return review.speech || fact;
+    const prompt = [
+      "You are a chess tutor. Answer the question in two short sentences using the supplied facts. Explain the reasoning in plain English. The app reads the moves separately. Do not give notation, numbers, square names, or invent tactics.",
+      "Previous questions and answers: " + chat.slice(-6).join(" "),
+      "Last move: " + history,
+      past ? "" : "Current options: " + options.join(" "),
+      "The app will read this first: " + fact,
+      "Student asks: " + question,
+    ].join("\n");
+    let reply = fact;
+    try {
+      const res = await fetch("/api/coach", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: cfg.model, prompt }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
+      });
+      if (!res.ok) throw Error();
+      const tip = await res.json();
+      if (tip && tip.length < 600 && !/\d|O-O/.test(tip))
+        reply += " " + tip.trim();
+    } catch {
+      if (signal.aborted) return;
+    }
+    if (review !== currentReview)
+      return "The position changed. Please ask again.";
+    chat.push(question, reply);
+    return reply;
+  },
+});
+function voicePicker() {
+  stopVoice();
+  const choices = {
+    lessac: "Lessac · US",
+    ryan: "Ryan · US",
+    alba: "Alba · UK",
+    alan: "Alan · UK",
+  };
+  let speed = cfg.speed ?? 1;
+  const preview = (id) => {
+    unlockVoice();
+    $("#voiceStatus").textContent =
+      "Previewing " + choices[id] + " at " + speed + "×";
+    speak(
+      "Your knight can take the queen on d5. Check for threats before you move.",
+      (message) =>
+        $("#voiceStatus") && ($("#voiceStatus").textContent = message),
+      id,
+      speed,
+      true,
+    );
+  };
+  modal(
+    "Coach voice",
+    Object.entries(choices)
+      .map(([id, name]) =>
+        row(
+          '<label class="voiceOption"><input type="radio" name="coachVoice" value="' +
+            id +
+            '" ' +
+            ((cfg.voice ?? "lessac") === id ? "checked" : "") +
+            ">" +
+            name +
+            "</label>" +
+            sp +
+            btn(
+              "Preview",
+              () => preview(id),
+              "play",
+              "tiny",
+              "Preview " + name,
+            ),
+        ),
+      )
+      .join("") +
+      "<div>" +
+      row(
+        "<b>Speaking speed</b>" +
+          sp +
+          '<output id="speedLabel">' +
+          speed +
+          "×</output>",
+      ) +
+      '<input type="range" aria-label="Speaking speed" min="0.6" max="1.6" step="0.05" value="' +
+      speed +
+      '" ' +
+      act((el) => {
+        speed = Number(el.value);
+        $("#speedLabel").textContent = speed + "×";
+      }, "oninput") +
+      ">" +
+      row("<small>0.6×</small>" + sp + "<small>1.6×</small>") +
+      "</div>" +
+      row(
+        '<small id="voiceStatus">Preview any voice before saving.</small>' +
+          sp +
+          mini(
+            "square",
+            () => {
+              stopVoice();
+              $("#voiceStatus").textContent = "Preview stopped.";
+            },
+            "Stop preview",
+          ),
+      ) +
+      btn(
+        "Save voice",
+        () => {
+          cfg.voice = $('input[name="coachVoice"]:checked').value;
+          cfg.speed = speed;
+          save();
+          close();
+        },
+        "check",
+        "primary",
+      ),
+  );
+  dialog.addEventListener("close", stopVoice, { once: true });
+}
+document.addEventListener("pointerdown", () => {
+  if (cfg.readCoach && cfg.commentary && !cfg.silent) unlockVoice();
+});
+const $ = (s) => document.querySelector(s),
+  esc = (s) =>
+    String(s ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+let uid = () => crypto.randomUUID(),
+  profile = localStorage.profile || "Player",
+  key = () => "prefs:" + profile;
+const defaults = {
+  elo: 1200,
+  bot: 0,
+  side: "w",
+  time: "10 + 0",
+  theme: "Classic",
+  set: "merida",
+  mode: "Coach",
+  depth: 12,
+  model: "gemma3:4b",
+  order: ["Review", "Analysis", "Moves", "Notes"],
+  size: 780,
+};
+let cfg = { ...defaults, ...JSON.parse(localStorage[key()] || "{}") },
+  save = () => (localStorage[key()] = JSON.stringify(cfg));
+if (!cfg.order.includes("Review")) cfg.order.unshift("Review");
+let games = (await db.values())
+  .filter((x) => x.owner === profile)
+  .sort((a, b) => b.date - a.date);
+let c = new Chess(),
+  g = {},
+  view = "Play",
+  state = "setup",
+  ori = "white",
+  friend = false,
+  paused = false,
+  busy = false,
+  token = 0,
+  ply = 0,
+  branch = false,
+  tab = "Game",
+  hint = "",
+  models = [],
+  lesson = null,
+  invite = "",
+  conn,
+  peer,
+  host = false,
+  stamp = Date.now(),
+  lastTick = stamp,
+  reviewing = false,
+  progress = "",
+  question = "",
+  answer = "",
+  syncText = "",
+  selectedId;
+const names = [
+    "Play",
+    "Analysis",
+    "Training",
+    "Library",
+    "Statistics",
+    "Import",
+  ],
+  icons = [
+    "swords",
+    "chart-no-axes-combined",
+    "graduation-cap",
+    "library",
+    "chart-pie",
+    "download",
+  ];
+const bots = [
+  ["Milo", "Balanced", "A little of everything", 1200, 0],
+  ["Pip", "Friendly", "Learns with you", 400, 65],
+  ["Blaze", "Aggressive", "Tal-inspired sacrifices", 1700, 260],
+  ["Atlas", "Defensive", "Petrosian-inspired restraint", 1950, 125],
+  ["Nova", "Positional", "Capablanca-inspired control", 2200, 200],
+  ["Stockfish", "Engine", "Pure engine play", 3200, 0],
+];
+let handlers = new Map(),
+  serial = 0;
+function act(fn, event = "onclick") {
+  handlers.set(++serial, fn);
+  return event + '="runAction(' + serial + ',this,event)"';
+}
+window.runAction = (id, el, e) =>
+  Promise.resolve()
+    .then(() => handlers.get(id)?.(el, e))
+    .catch((err) => notice(err.message));
+const icon = (n) => '<i data-lucide="' + n + '"></i>',
+  btn = (text, fn, ic = "", cls = "", title = "") =>
+    '<button class="' +
+    cls +
+    '" title="' +
+    esc(title || text) +
+    '" ' +
+    act(fn) +
+    ">" +
+    (ic ? icon(ic) : "") +
+    text +
+    "</button>",
+  mini = (ic, fn, title) => btn("", fn, ic, "flat", title),
+  row = (s, cl = "") => '<div class="row ' + cl + '">' + s + "</div>",
+  sp = "<div class=grow></div>",
+  label = (t) => "<label>" + t + "</label>",
+  block = (t, s) => "<div>" + label(t) + s + "</div>",
+  select = (arr, v, fn) =>
+    "<select " +
+    act((el) => fn(el.value), "onchange") +
+    ">" +
+    arr
+      .map(
+        (t) =>
+          "<option " + (v == t ? "selected" : "") + ">" + esc(t) + "</option>",
+      )
+      .join("") +
+    "</select>",
+  tabs = (arr, v, fn) =>
+    "<div class=tabs>" +
+    arr.map((t) => btn(t, () => fn(t), "", t === v ? "active" : "")).join("") +
+    "</div>",
+  field = (id, v = "", ph = "") =>
+    '<input id="' +
+    id +
+    '" value="' +
+    esc(v) +
+    '" placeholder="' +
+    esc(ph) +
+    '">',
+  paint = () => lucide.createIcons(),
+  dialog = $("dialog"),
+  close = () => dialog.close();
+let timer;
+function notice(t) {
+  clearTimeout(timer);
+  $("#toast").hidden = false;
+  $("#toast").textContent = t;
+  timer = setTimeout(() => ($("#toast").hidden = true), 4500);
+}
+function modal(t, s) {
+  dialog.innerHTML =
+    row("<h2>" + t + "</h2>" + sp + mini("x", close, "Close")) +
+    "<hr><div class=stack>" +
+    s +
+    "</div>";
+  dialog.showModal();
+  paint();
+}
+const color = (t) => (t === "w" ? "white" : "black"),
+  other = (t) => (t === "w" ? "b" : "w"),
+  bot = () => bots[cfg.bot],
+  robot = (i = cfg.bot) =>
+    '<img src="bot.svg" alt="" style="filter:hue-rotate(' +
+    bots[i][4] +
+    'deg)">';
+function coordinateInk(hex) {
+  const rgb = hex
+    .slice(1)
+    .match(/../g)
+    .map((x) => parseInt(x, 16) / 255)
+    .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+  return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722 > 0.179
+    ? "#000"
+    : "#fff";
+}
+function theme() {
+  let colors = {
+    ...palettes,
+    Custom: [cfg.dark || "#779657", cfg.pale || "#eeeed2"],
+  }[cfg.theme];
+  document.body.className = (cfg.light ? "light " : "") + cfg.set;
+  document.body.classList.toggle("customArt", artwork(cfg.set) !== "none");
+  for (let [k, v] of Object.entries({
+    dark: colors[0],
+    pale: colors[1],
+    art: artwork(cfg.set),
+    texture: surface(cfg.texture),
+    darkInk: cfg.theme === "Custom" ? coordinateInk(colors[0]) : "#fff",
+    paleInk: coordinateInk(colors[1]),
+    size: cfg.size + "px",
+  }))
+    document.body.style.setProperty("--" + k, v);
+  document.body.style.backgroundImage = cfg.bg ? "url(" + cfg.bg + ")" : "";
+  $("#layout").style.flexDirection = cfg.reverse ? "row-reverse" : "row";
+}
+function botMatch() {
+  return state === "live" && !friend && g.bot != null;
+}
+let liveCoach;
+function clearLiveCoach() {
+  liveCoach?.dispose();
+  liveCoach = null;
+}
+function shell() {
+  if (
+    mic.enabled &&
+    (cfg.silent ||
+      !((botMatch() && cfg.liveCoach) || (state === "study" && cfg.commentary)))
+  )
+    mic.stop();
+  if (!botMatch() || !cfg.liveCoach) clearLiveCoach();
+  if (
+    (!(botMatch() && cfg.liveCoach) &&
+      (state !== "study" || !cfg.commentary)) ||
+    cfg.silent
+  )
+    stopVoice();
+  theme();
+  $("#side").innerHTML =
+    "<div class=brand><img src=logo.svg><div>Chess<b>Lab</b></div></div>" +
+    names
+      .map((n, i) =>
+        btn(
+          "<span>" + n + "</span>",
+          () => navigate(n),
+          icons[i],
+          view === n ? "active" : "",
+          n,
+        ),
+      )
+      .join("") +
+    sp +
+    btn("<span>Friends</span>", friends, "users", "", "Friends") +
+    btn(
+      "<span>Components</span>",
+      () => wizard(),
+      "download",
+      "",
+      "Components",
+    ) +
+    btn("<span>Updates</span>", updateDialog, "refresh-cw", "", "Updates") +
+    btn("<span>Settings</span>", settings, "settings", "", "Settings") +
+    "<hr>" +
+    btn(
+      "<span>" + esc(profile) + "</span>",
+      profiles,
+      "circle-user-round",
+      "",
+      "Switch profile",
+    );
+  $("#head").innerHTML =
+    "<h1>" +
+    (view === "Play" ? (friend ? "Play a Friend" : "Play Bots") : view) +
+    "</h1>" +
+    sp +
+    (botMatch()
+      ? btn(
+          "Coach",
+          () => {
+            cfg.liveCoach = !cfg.liveCoach;
+            save();
+            shell();
+            panel();
+            $("#panel").scrollTop = 0;
+          },
+          "messages-square",
+          cfg.liveCoach ? "active tiny" : "tiny",
+          "Toggle live coach",
+        )
+      : state === "study"
+        ? btn(
+            "Coach",
+            () => {
+              cfg.commentary = !cfg.commentary;
+              save();
+              shell();
+              panel();
+              $("#panel").scrollTop = 0;
+              refreshReview();
+            },
+            "messages-square",
+            cfg.commentary ? "active tiny" : "tiny",
+            "Toggle coach notes",
+          )
+        : "") +
+    mini(
+      cfg.silent ? "volume-x" : "volume-2",
+      () => {
+        cfg.silent = !cfg.silent;
+        save();
+        shell();
+      },
+      "Toggle sound",
+    ) +
+    mini(
+      "flip-vertical-2",
+      () => {
+        ori = ori === "white" ? "black" : "white";
+        board();
+      },
+      "Flip board",
+    ) +
+    mini("panels-top-left", layout, "Customize layout");
+  $("#layout").hidden = !["Play", "Analysis", "Training"].includes(view);
+  $("#page").hidden = !$("#layout").hidden;
+  paint();
+}
+function navigate(n) {
+  if (
+    state === "live" &&
+    !confirm(
+      "Leave this game? " +
+        (friend
+          ? "This resigns the game."
+          : "Your position is saved in Library."),
+    )
+  )
+    return;
+  if (state === "live" && friend) resign();
+  else if (state === "live") persist();
+  ground.cancelPremove();
+  peer?.destroy();
+  peer = null;
+  token++;
+  busy = paused = branch = false;
+  lesson = null;
+  hint = answer = "";
+  view = n;
+  state = "setup";
+  g = {};
+  c = new Chess();
+  ori = "white";
+  ply = 0;
+  friend = false;
+  if (n === "Analysis")
+    study({ start, moves: [], white: profile, black: "Analysis" });
+  else {
+    shell();
+    if (n === "Play") render();
+    else if (n === "Training") {
+      training();
+      if (topic === "Openings") explore();
+    } else pages();
+  }
+}
+const ground = Chessground($("#board"), {
+  // Chessground's third argument is move metadata, not a promotion piece.
+  movable: { free: false, events: { after: (from, to) => move(from, to) } },
+  drawable: { enabled: true },
+  autoCastle: true,
+});
+function board() {
+  $("#evaluation").hidden = state !== "study";
+  $("#moveBadge").hidden = true;
+  ground.setAutoShapes([]);
+  let redraw = ground.state.coordinates === !!cfg.noCoords;
+  let live = state === "live",
+    turn = color(c.turn()),
+    dests = new Map(),
+    enabled =
+      !paused &&
+      !(live ? terminal() : c.isGameOver()) &&
+      (live || state === "study" || state === "drill");
+  if (enabled)
+    for (let m of c.moves({ verbose: true })) {
+      if (!dests.has(m.from)) dests.set(m.from, []);
+      dests.get(m.from).push(m.to);
+    }
+  const history = c.history({ verbose: true });
+  const material = materialRows(c, history);
+  let last = history.at(-1);
+  ground.set({
+    fen: c.fen(),
+    orientation: ori,
+    turnColor: turn,
+    coordinates: !cfg.noCoords,
+    check: c.inCheck() ? turn : false,
+    lastMove: last ? [last.from, last.to] : undefined,
+    highlight: { lastMove: !cfg.noLast, check: !cfg.noCheck },
+    animation: { enabled: !cfg.noAnim, duration: 200 },
+    movable: {
+      color: enabled ? (live ? color(g.me) : turn) : undefined,
+      dests,
+      showDests: !cfg.noLegal,
+      rookCastle: false,
+    },
+    premovable: { enabled: live && !cfg.noPre },
+  });
+  if (redraw) ground.redrawAll();
+  for (let [el, s] of [
+    ["#top", ori === "white" ? "b" : "w"],
+    ["#bottom", ori[0]],
+  ]) {
+    let me = s === (g.me || "w"),
+      name = g[color(s)] || (me ? profile : friend ? "Friend" : bot()[0]),
+      rating =
+        g[color(s) + "Elo"] ||
+        (!me && !friend && state === "setup" ? cfg.elo : "");
+    $(el).innerHTML =
+      "<div class=avatar>" +
+      (!me && !friend && (state === "setup" || g.bot != null)
+        ? robot(g.bot)
+        : icon("user-round")) +
+      '</div><div class="playerInfo"><div class="playerName"><b>' +
+      esc(name) +
+      "</b><small>" +
+      esc(rating) +
+      "</small></div>" +
+      material[s] +
+      "</div>" +
+      sp +
+      '<div id="clock' +
+      s +
+      '" class="clock ' +
+      color(s) +
+      '"></div>';
+  }
+  clocks();
+  if (state === "study" && currentReview?.fen === c.fen()) drawReview();
+  paint();
+}
+const controls = [
+  "1 + 0",
+  "1 + 1",
+  "2 + 1",
+  "3 + 0",
+  "3 + 2",
+  "5 + 0",
+  "5 + 3",
+  "10 + 0",
+  "15 + 10",
+  "30 + 0",
+  "60 + 0",
+  "90 + 30",
+  "1 day",
+  "3 days",
+  "7 days",
+  "14 days",
+  "Unlimited",
+  "Custom",
+];
+function time() {
+  return cfg.time === "Custom" ? cfg.custom || "10 + 0" : cfg.time;
+}
+function seconds(t) {
+  return t === "Unlimited"
+    ? 0
+    : parseFloat(t) * (t.includes("day") ? 86400 : 60);
+}
+function clocks() {
+  for (let s of ["w", "b"]) {
+    let v = Math.ceil(g.clock?.[s] ?? seconds(time())),
+      el = $("#clock" + s);
+    if (el)
+      el.textContent =
+        !(g.time || state === "setup") || (g.time || time()) === "Unlimited"
+          ? "∞"
+          : (v >= 86400 ? Math.floor(v / 86400) + "d " : "") +
+            String(Math.floor((v % 86400) / 60)).padStart(2, "0") +
+            ":" +
+            String(v % 60).padStart(2, "0");
+  }
+}
+function render() {
+  shell();
+  board();
+  panel();
+  if (view === "Training" && topic === "Openings" && !lesson) explore();
+}
+function panel() {
+  const typing = document.activeElement?.id === "liveQuestion";
+  if (
+    $("#notes") &&
+    state === "study" &&
+    $("#notes").dataset.game === (g.id || "")
+  )
+    g.notes = $("#notes").value;
+  let html =
+    state === "setup"
+      ? setup()
+      : state === "live"
+        ? livePanel()
+        : state === "study"
+          ? studyPanel()
+          : trainingPanel();
+  $("#panel").innerHTML = html;
+  if (botMatch() && cfg.liveCoach) {
+    liveCoach ??= createLiveCoach({
+      cfg,
+      save,
+      readNote,
+      stopVoice,
+      voicePicker,
+      arrow,
+      estimate,
+      esc,
+      grade,
+      idea,
+      engine,
+      score,
+    });
+    $("#liveCoachSlot").replaceWith(liveCoach.element);
+    liveCoach.update(c, g, paused);
+    if (typing) $("#liveQuestion").focus({ preventScroll: true });
+  }
+  if (state === "study") drawReview();
+  const host =
+    botMatch() && cfg.liveCoach
+      ? $("#liveCoach")
+      : state === "study" && cfg.commentary
+        ? $("#commentary")
+        : null;
+  if (host) host.firstElementChild.after(mic.box);
+  paint();
+  let cur = $(".moves .active");
+  if (cur)
+    cur.closest(".moves").scrollTop =
+      cur.offsetTop - cur.closest(".moves").offsetTop - 60;
+}
+function chooseBot() {
+  modal(
+    "Choose opponent",
+    bots
+      .map(([n, s, d, e], i) =>
+        btn(
+          "<div class=avatar>" +
+            robot(i) +
+            '</div><div style="text-align:left">' +
+            n +
+            " · " +
+            e +
+            "<br><small>" +
+            s +
+            " · " +
+            d +
+            "</small></div>" +
+            sp,
+          () => {
+            cfg.bot = i;
+            cfg.elo = e;
+            save();
+            close();
+            render();
+          },
+          "",
+          "wide",
+        ),
+      )
+      .join(""),
+  );
+}
+function setup() {
+  let [n, s, d] = bot();
+  return (
+    tabs(["Bots", "Friend"], friend ? "Friend" : "Bots", (v) => {
+      friend = v === "Friend";
+      render();
+    }) +
+    (friend
+      ? "<h2>Private match</h2><p class=muted>Invite a friend to play directly. Keep this window open while they connect.</p>"
+      : "<div class=hero>" +
+        robot() +
+        "<div><h2>" +
+        n +
+        "</h2><small>" +
+        s +
+        " · " +
+        (cfg.bot === 5 ? "CPU" : "Human-like") +
+        "</small></div>" +
+        mini("chevron-down", chooseBot, "Choose bot") +
+        "</div>" +
+        "<div>" +
+        row(
+          "<b>Difficulty</b>" +
+            sp +
+            "<span class=rating id=elo>" +
+            cfg.elo +
+            " Elo</span>",
+        ) +
+        '<input aria-label="Bot Elo" type=range min=200 max=3400 step=50 value=' +
+        cfg.elo +
+        " " +
+        act((el) => {
+          $("#elo").textContent = el.value + " Elo";
+          cfg.elo = +el.value;
+          cfg.adapt = false;
+          save();
+        }, "oninput") +
+        ' onchange="this.blur();refresh()">' +
+        row("<small>200</small><small>3400</small>", "end") +
+        "</div>" +
+        row(
+          btn(
+            cfg.adapt ? "Adaptive on" : "Adaptive",
+            () => {
+              cfg.adapt = !cfg.adapt;
+              if (cfg.adapt) cfg.elo = estimate();
+              save();
+              render();
+            },
+            "activity",
+            "tiny " + (cfg.adapt ? "active" : ""),
+          ) +
+            btn(
+              cfg.opening || "Any opening",
+              pickOpening,
+              "book-open",
+              "tiny grow",
+            ),
+        )) +
+    block(
+      "Time control",
+      select(controls, cfg.time, (v) => {
+        cfg.time = v;
+        save();
+        render();
+      }),
+    ) +
+    (cfg.time === "Custom"
+      ? field("custom", time(), "Minutes + increment")
+      : "") +
+    block(
+      "Play as",
+      row(
+        ["White", "Random", "Black"]
+          .map((t, i) =>
+            btn(
+              "<span class=swatch>" + ["♙", "◐", "♟"][i] + "</span>" + t,
+              () => {
+                cfg.side = t[0].toLowerCase();
+                save();
+                render();
+              },
+              "",
+              cfg.side === t[0].toLowerCase() ? "active" : "",
+            ),
+          )
+          .join(""),
+        "equal",
+      ),
+    ) +
+    btn(
+      friend ? "Friends" : "Play " + n,
+      () => {
+        if ($("#custom")) {
+          let v = $("#custom").value;
+          if (!/^\d{1,3} *\+ *\d{1,3}$/.test(v) || !parseInt(v))
+            throw Error("Enter minutes + seconds, e.g. 5 + 3");
+          cfg.custom = v;
+          save();
+        }
+        friend ? friends() : begin();
+      },
+      friend ? "link" : "swords",
+      "primary",
+    )
+  );
+}
+window.refresh = render;
+function pickOpening() {
+  modal(
+    "Practice an opening",
+    field("search", "", "Search by name or ECO") +
+      btn("Any opening", () => {
+        cfg.opening = "";
+        cfg.line = [];
+        save();
+        close();
+        panel();
+      }) +
+      '<div class="stack scroll" id=results></div>',
+  );
+  $("#search").oninput = () => {
+    $("#results").innerHTML = lines
+      .filter((x) =>
+        (x.eco + x.name)
+          .toLowerCase()
+          .includes($("#search").value.toLowerCase()),
+      )
+      .slice(0, 60)
+      .map((x) =>
+        btn(esc(x.eco + " " + x.name), () => {
+          cfg.opening = x.name;
+          cfg.line = x.moves;
+          save();
+          close();
+          panel();
+        }),
+      )
+      .join("");
+  };
+  $("#search").oninput();
+}
+
+const search = engine(),
+  reviewEngine = engine();
+function persist(x = g) {
+  if (!x.id) return;
+  if (!games.includes(x)) games.unshift(x);
+  return db.set(x.id, x);
+}
+function game(fen = start, moves = [], side = cfg.side) {
+  if (cfg.adapt && !friend) {
+    cfg.elo = estimate();
+    save();
+  }
+  let me = side === "r" ? (Math.random() < 0.5 ? "b" : "w") : side,
+    t = time();
+  return {
+    owner: profile,
+    id: uid(),
+    date: Date.now(),
+    me,
+    [color(me)]: profile,
+    [color(other(me))]: friend ? "Friend" : bot()[0],
+    [color(other(me)) + "Elo"]: friend ? null : cfg.elo,
+    bot: friend ? null : cfg.bot,
+    time: t,
+    clock: { w: seconds(t), b: seconds(t) },
+    start: fen,
+    moves: [...moves],
+    base: moves.length,
+    result: "*",
+  };
+}
+function position(x, n = x.moves.length) {
+  let p = new Chess(x.start);
+  for (let m of x.moves.slice(0, n)) p.move(m);
+  return p;
+}
+function begin(x = game(start, cfg.line || [])) {
+  mic.stop();
+  clearLiveCoach();
+  if (x.report && x.result === "*") x.report = null;
+  token++;
+  g = x;
+  c = position(g);
+  view = "Play";
+  state = "live";
+  ori = color(g.me);
+  busy = paused = false;
+  hint = answer = "";
+  ply = g.moves.length;
+  lastTick = Date.now();
+  ground.cancelPremove();
+  persist();
+  render();
+  if (!end()) reply();
+}
+let ac;
+function sound() {
+  if (cfg.silent) return;
+  ac ??= new AudioContext();
+  let o = ac.createOscillator(),
+    a = ac.createGain();
+  o.frequency.value = c.inCheck() ? 640 : 260;
+  o.frequency.exponentialRampToValueAtTime(90, ac.currentTime + 0.09);
+  a.gain.setValueAtTime(0.2, ac.currentTime);
+  a.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.1);
+  o.connect(a).connect(ac.destination);
+  o.start();
+  o.stop(ac.currentTime + 0.11);
+}
+function move(from, to, promotion) {
+  if (!promotion && c.get(from)?.type === "p" && "18".includes(to[1])) {
+    board();
+    const fen = c.fen();
+    promote($("#board"), color(c.turn()), to, ori, (piece) => {
+      if (c.fen() === fen) move(from, to, piece);
+    });
+    return;
+  }
+  if (!["live", "drill", "study"].includes(state)) return;
+  if (state === "live" && (paused || c.turn() !== g.me)) {
+    board();
+    return;
+  }
+  try {
+    let m = c.move({ from, to, promotion });
+    if (state === "drill") return checkDrill(m);
+    if (state === "study") {
+      if (!branch) selectedId = ply;
+      branch = true;
+      ply++;
+      sound();
+      board();
+      analyze();
+      return;
+    }
+    if (state !== "live") return;
+    if (friend) conn.send({ move: m.san });
+    played(m);
+  } catch (e) {
+    board();
+    notice(e.message);
+  }
+}
+function played(m) {
+  g.offered = false;
+  sound();
+  let s = m.color;
+  if (g.time.includes("day")) g.clock[s] = seconds(g.time);
+  else g.clock[s] += Number(g.time.split("+")[1] || 0);
+  g.moves.push(m.san);
+  ply = g.moves.length;
+  lastTick = Date.now();
+  hint = answer = "";
+  persist();
+  board();
+  if (end()) return;
+  panel();
+  if (c.turn() === g.me) ground.playPremove();
+  else reply();
+}
+function repetitions() {
+  let key = (fen) => fen.split(" ").slice(0, 4).join(" ");
+  return c.isThreefoldRepetition()
+    ? [g.start, ...c.history({ verbose: true }).map((m) => m.after)].filter(
+        (f) => key(f) === key(c.fen()),
+      ).length
+    : 0;
+}
+function terminal() {
+  return (
+    c.isCheckmate() ||
+    c.isStalemate() ||
+    c.isInsufficientMaterial() ||
+    repetitions() >= 5 ||
+    +c.fen().split(" ")[4] >= 150
+  );
+}
+function claimable() {
+  return c.isThreefoldRepetition() || c.isDrawByFiftyMoves();
+}
+function end() {
+  let reason = c.isCheckmate()
+    ? "Checkmate"
+    : c.isStalemate()
+      ? "Stalemate"
+      : c.isInsufficientMaterial()
+        ? "Insufficient material"
+        : repetitions() >= 5
+          ? "Fivefold repetition"
+          : +c.fen().split(" ")[4] >= 150
+            ? "75 moves"
+            : !friend && c.turn() !== g.me && claimable()
+              ? "Bot claimed draw"
+              : "";
+  if (reason) finish(reason, c.isCheckmate() ? other(c.turn()) : null);
+  return !!reason;
+}
+function finish(reason, winner) {
+  $("dialog.promotion")?.close();
+  token++;
+  g.result = winner ? (winner === "w" ? "1-0" : "0-1") : "1/2-1/2";
+  g.reason = reason;
+  persist();
+  state = "ended";
+  ground.cancelPremove();
+  close();
+  study(g);
+  notice(reason + " · " + g.result);
+}
+function resign() {
+  if (friend) conn?.send({ resign: true });
+  finish("Resignation", other(g.me));
+}
+setInterval(() => {
+  let now = Date.now(),
+    dt = (now - lastTick) / 1000;
+  lastTick = now;
+  if (state !== "live" || paused || !seconds(g.time)) return;
+  let s = c.turn();
+  g.clock[s] = Math.max(0, g.clock[s] - dt);
+  clocks();
+  if (!g.clock[s]) {
+    let mat = c
+      .board()
+      .flat()
+      .filter((p) => p && p.color !== s && p.type !== "k");
+    finish(
+      "Time expired",
+      mat.length &&
+        (mat.length > 1 ||
+          "prq".includes(mat[0].type) ||
+          c.board().flat().filter(Boolean).length > 3)
+        ? other(s)
+        : null,
+    );
+  }
+}, 150);
+async function reply() {
+  if (friend || paused || state !== "live" || c.turn() === g.me || busy) return;
+  busy = true;
+  let id = ++token,
+    elo = g[color(c.turn()) + "Elo"],
+    fen = c.fen(),
+    fast = g.clock[c.turn()] < 20 && seconds(g.time),
+    human = g.bot !== 5;
+  let [choices] = await Promise.all([
+    search(
+      fen,
+      fast ? 6 : Math.min(17, Math.floor(elo / 210) + 3),
+      elo > 2800 ? 1 : 5,
+    ),
+    new Promise((r) => setTimeout(r, fast ? 70 : human ? 630 : 250)),
+  ]);
+  if (id !== token) return;
+  busy = false;
+  let candidate = choices[0].line[0];
+  if (
+    Math.random() <
+    (human ? 0.72 : 0.42) * Math.pow(Math.max(0, 1 - elo / 2400), 2)
+  )
+    candidate = c.moves()[Math.floor(Math.random() * c.moves().length)];
+  else {
+    let best = -Infinity;
+    for (let {
+      score,
+      line: [m],
+    } of choices) {
+      let bonus =
+        g.bot === 2
+          ? /x|\+/.test(m)
+            ? 55
+            : 0
+          : g.bot === 3
+            ? /O-O|^[abgh]/.test(m)
+              ? 32
+              : 0
+            : g.bot === 4
+              ? /^[NB]|[de][45]/.test(m)
+                ? 24
+                : 0
+              : 0;
+      let weight = score + bonus + Math.random() * Math.max(0, 260 - elo / 10);
+      if (weight > best) {
+        best = weight;
+        candidate = m;
+      }
+    }
+  }
+  played(c.move(candidate));
+}
+function practiceOpening(moves) {
+  if (state !== "study") return;
+  const name = book.get(moves.join(" "));
+  if (!name) return notice("Opening unavailable.");
+  const turn = position({ start, moves }).turn();
+  modal(
+    "Practice opening",
+    "<h3>" +
+      esc(name) +
+      "</h3><p>" +
+      esc(moves.join(" ")) +
+      "</p><small>" +
+      (turn === "w" ? "White" : "Black") +
+      " to move</small>" +
+      row(
+        ["White", "Black"]
+          .map((side) =>
+            btn("Play as " + side, () => {
+              close();
+              begin({
+                ...game(start, moves, side[0].toLowerCase()),
+                practiceName: name,
+              });
+            }),
+          )
+          .join(""),
+        "equal",
+      ),
+  );
+}
+function bookControl(moves, label = "📖 Book") {
+  const name = book.get(moves.join(" "));
+  if (!name || state !== "study" || g.start !== start) return label;
+  return btn(label, () => practiceOpening(moves), "", "bookControl", name);
+}
+function notation(moves = g.moves) {
+  return (
+    "<div class=moves>" +
+    moves
+      .map(
+        (m, i) =>
+          (i % 2 ? "" : "<small>" + (1 + i / 2) + ".</small>") +
+          '<div class="moveCell">' +
+          btn(
+            esc(m) +
+              " " +
+              (branch || g.report?.[i]?.tag === "📖 Book"
+                ? ""
+                : g.report?.[i]?.tag.split(" ")[0] || ""),
+            () => {
+              if (state === "study") {
+                if (branch) {
+                  let hist = c.history();
+                  c = position({ start: g.start, moves: hist }, i + 1);
+                  ply = i + 1;
+                  board();
+                  analyze();
+                } else jump(i + 1);
+              }
+            },
+            "",
+            i + 1 === ply ? "active" : "",
+          ) +
+          (!branch && g.report?.[i]?.tag === "📖 Book"
+            ? bookControl(moves.slice(0, i + 1), "📖")
+            : "") +
+          "</div>",
+      )
+      .join("") +
+    "</div>"
+  );
+}
+function livePanel() {
+  return (
+    row(
+      "<h2>" +
+        (paused
+          ? "Paused"
+          : c.turn() === g.me
+            ? "Your move"
+            : friend
+              ? "Waiting for friend"
+              : "Thinking…") +
+        "</h2>" +
+        sp +
+        mini(
+          "flag",
+          () => {
+            if (confirm("Resign game?")) resign();
+          },
+          "Resign",
+        ),
+    ) +
+    "<small>" +
+    esc(g.practiceName || opening(g.moves)) +
+    "</small>" +
+    (botMatch() && cfg.liveCoach ? "" : notation()) +
+    (claimable() && c.turn() === g.me
+      ? btn("Claim draw", () => {
+          if (friend) conn.send({ claim: true });
+          finish("Draw claimed");
+        })
+      : "") +
+    (friend
+      ? btn("Offer draw", () => {
+          g.offered = true;
+          conn.send({ draw: true });
+          notice("Draw offered");
+        })
+      : row(
+          btn(
+            paused ? "Resume" : "Pause",
+            () => {
+              paused = !paused;
+              token++;
+              busy = false;
+              lastTick = Date.now();
+              render();
+              reply();
+            },
+            paused ? "play" : "pause",
+          ) +
+            btn(
+              "Undo",
+              () => {
+                token++;
+                busy = false;
+                do {
+                  if (g.moves.length <= g.base) break;
+                  c.undo();
+                  g.moves.pop();
+                } while (c.turn() !== g.me);
+                ply = g.moves.length;
+                hint = "";
+                persist();
+                render();
+                reply();
+              },
+              "undo-2",
+            ) +
+            btn(
+              "Hint",
+              async () => {
+                if (c.turn() !== g.me) return;
+                let fen = c.fen(),
+                  [x] = await search(fen);
+                if (c.fen() !== fen || state !== "live" || !x) return;
+                hint = x.line[0] + " · " + idea(fen, x.line[0]);
+                panel();
+                arrow(x.pv[0]);
+              },
+              "lightbulb",
+            ),
+          "wrap",
+        )) +
+    (hint ? "<p>" + esc(hint) + "</p>" : "") +
+    (botMatch() && cfg.liveCoach
+      ? '<div id="liveCoachSlot"></div>' + notation()
+      : "")
+  );
+}
+function arrow(m) {
+  ground.setAutoShapes(
+    m ? [{ orig: m.slice(0, 2), dest: m.slice(2, 4), brush: "green" }] : [],
+  );
+}
+function study(x, n = x.moves.length) {
+  mic.stop();
+  clearLiveCoach();
+  coachHistory.clear();
+  currentReview = null;
+  $("#panel").scrollTop = 0;
+  ground.cancelPremove();
+  token++;
+  state = "study";
+  view = "Analysis";
+  friend = false;
+  g = x;
+  ori = color(g.me || "w");
+  shell();
+  jump(n);
+}
+let currentReview = null;
+const coachHistory = new Map();
+const quickCache = new Map();
+let variations = [],
+  anId = 0,
+  chat = [];
+function jump(n) {
+  if (cfg.commentary) $("#panel").scrollTop = 0;
+  ply = Math.min(g.moves.length, Math.max(0, n));
+  branch = false;
+  c = position(g, ply);
+  board();
+  analyze();
+}
+async function analyze() {
+  stopVoice();
+  let id = ++anId;
+  currentReview = {
+    fen: c.fen(),
+    moves: c.history({ verbose: true }),
+    notes: [],
+    id,
+  };
+  chat = [];
+  question = "";
+  variations = [];
+  answer = "";
+  arrow();
+  panel();
+  refreshReview();
+  if (c.isGameOver()) return;
+  let res = await search(c.fen(), cfg.depth);
+  if (id === anId && state === "study") {
+    variations = res;
+    panel();
+  }
+}
+const score = (n) =>
+  Math.abs(n) > 9800
+    ? (n < 0 ? "-" : "") + "M" + (10000 - Math.abs(n))
+    : (n > 0 ? "+" : "") + (n / 100).toFixed(2);
+function analysis() {
+  let r = !branch && g.report?.[ply - 1];
+  return (
+    "<div class=stack>" +
+    row(
+      "<b>Stockfish 19 Lite</b>" +
+        sp +
+        "<small>Depth " +
+        cfg.depth +
+        "</small>",
+    ) +
+    tabs(["Engine", "Coach", "Local AI"], cfg.mode, (v) => {
+      cfg.mode = v;
+      save();
+      panel();
+    }) +
+    (r
+      ? "<div class=card><b>" +
+        esc(g.moves[ply - 1]) +
+        " · " +
+        (r.tag === "📖 Book" ? bookControl(g.moves.slice(0, ply)) : r.tag) +
+        "</b><p>" +
+        esc(
+          r.best === g.moves[ply - 1]
+            ? idea(position(g, ply - 1).fen(), r.best)
+            : "Better was " +
+                r.best +
+                ". " +
+                idea(position(g, ply - 1).fen(), r.best),
+        ) +
+        "</p></div>"
+      : "") +
+    (variations.length
+      ? variations
+          .map(
+            (x, i) =>
+              "<div>" +
+              row(
+                btn(
+                  x.line[0],
+                  () => {
+                    if (!branch) selectedId = ply;
+                    c.move(x.line[0]);
+                    ply++;
+                    branch = true;
+                    board();
+                    analyze();
+                  },
+                  "",
+                  "tiny",
+                ) +
+                  "<b class=green>" +
+                  score(x.score * (c.turn() === "w" ? 1 : -1)) +
+                  "</b>" +
+                  sp +
+                  mini("move-up-right", () => arrow(x.pv[0]), "Show arrow"),
+              ) +
+              "<small>" +
+              x.line.slice(1, 6).join(" ") +
+              "</small>" +
+              (cfg.mode === "Engine"
+                ? ""
+                : "<p>" + idea(c.fen(), x.line[0]) + "</p>") +
+              "</div>",
+          )
+          .join("")
+      : c.isGameOver()
+        ? "Game over"
+        : "Evaluating…") +
+    (cfg.mode === "Local AI"
+      ? select(models, cfg.model, (v) => {
+          cfg.model = v;
+          save();
+        }) +
+        field("ask", question, "Why is this the best move?") +
+        btn("Ask coach", ask, "messages-square") +
+        '<p style="white-space:pre-line">' +
+        esc(answer) +
+        "</p><small>Local AI can make mistakes. Check the engine lines.</small>"
+      : "") +
+    "</div>"
+  );
+}
+async function ask() {
+  let id = anId;
+  question = $("#ask").value;
+  answer = "Thinking…";
+  panel();
+  if (!variations.length) {
+    answer = "Wait for the engine or select an earlier position.";
+    panel();
+    return;
+  }
+  const facts = variations
+    .map(
+      ({ line: [san] }, i) =>
+        (i ? "Alternative" : "Best") + " " + san + " — " + idea(c.fen(), san),
+    )
+    .join("\n");
+  let prompt =
+    "Prior conversation: " +
+    chat.slice(-4).join(" ") +
+    " Teach chess to a " +
+    estimate() +
+    " Elo player. " +
+    color(c.turn()) +
+    " to move. The engine has already chosen these moves.\n" +
+    facts +
+    "\nStudent: " +
+    (question || "How should I think about these options?") +
+    "\nGive a single short coaching tip about the strategic concepts in these facts in plain English. No moves, notation, numbers, square names, colors or rankings. Do not recommend a move. Do not mention the engine. Maximum two sentences.";
+  try {
+    let res = await fetch("/api/coach", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: cfg.model, prompt }),
+    });
+    if (!res.ok) throw Error();
+    let t = await res.json();
+    if (id === anId) {
+      let safe =
+        t.length < 540 &&
+        !/[0-9]|O-O|\b(?:white|black|play|move|recommend|instead|better|best)\b/i.test(
+          t,
+        );
+      answer =
+        facts +
+        "\n\n" +
+        (safe
+          ? t
+          : "Compare the squares each piece attacks and look for an immediate reply before committing. Select a candidate above to explore it.");
+      chat.push(question, answer);
+      currentReview.tip = answer.split("\n\n").at(-1);
+      question = "";
+    }
+  } catch {
+    answer = "Ollama unavailable. Check your model in Settings.";
+  }
+  if (state === "study") panel();
+}
+
+const avg = (a) =>
+  a.length ? Math.round(a.reduce((a, b) => a + b, 0) / a.length) : 0;
+const accuracy = (a) => avg(a.map((r) => r.acc));
+function plot(a, fn) {
+  if (!a.length) return "";
+  return (
+    '<svg class=plot viewBox="0 0 1000 100" preserveAspectRatio="none" ' +
+    act((el, e) =>
+      fn(
+        Math.round(
+          (e.offsetX / el.getBoundingClientRect().width) * (a.length - 1),
+        ),
+      ),
+    ) +
+    '><polyline points="' +
+    a
+      .map(
+        (v, i) =>
+          (1000 * i) / Math.max(1, a.length - 1) +
+          "," +
+          (50 - 46 * Math.tanh(v / 350)),
+      )
+      .join(" ") +
+    '"/></svg>'
+  );
+}
+function report() {
+  let a = g.report;
+  if (!a)
+    return g.moves.length
+      ? btn(
+          reviewing ? progress : "Review game",
+          review,
+          "chart-spline",
+          "primary",
+        ).replace("<button", "<button id=review")
+      : "";
+  let worst = a
+    .map((r, i) => ({ ...r, i }))
+    .sort((a, b) => b.loss - a.loss)
+    .filter((r) => r.loss >= 5)
+    .slice(0, 4);
+  return (
+    "<div class=stack>" +
+    plot([0, ...a.map((x) => x.score)], jump) +
+    row(
+      ["w", "b"]
+        .map((s) => {
+          let acc = accuracy(a.filter((x) => x.side === s));
+          return (
+            "<div><small>" +
+            color(s) +
+            "</small><h2>" +
+            acc +
+            "%</h2><small>~" +
+            Math.max(200, acc * 30 - 550) +
+            " performance</small></div>"
+          );
+        })
+        .join(""),
+      "equal",
+    ) +
+    "<details><summary>Review breakdown</summary>" +
+    ["Opening", "Middlegame", "Endgame"]
+      .map((p) => {
+        let list = a.filter((r) => r.phase === p);
+        return list.length
+          ? "<p>" + p + " · " + accuracy(list) + "% accuracy</p>"
+          : "";
+      })
+      .join("") +
+    "<small>Performance, classifications and accuracy are heuristic estimates.</small></details>" +
+    (worst.length
+      ? "<b>Turning points</b>" +
+        worst
+          .map((r) =>
+            row(
+              btn(
+                r.i + 1 + ". " + g.moves[r.i] + " " + r.tag,
+                () => jump(r.i + 1),
+                "",
+                "tiny grow",
+              ) + btn("Retry", () => retry(g, r.i), "", "tiny"),
+            ),
+          )
+          .join("") +
+        "<small>Practice " +
+        weakness(worst[0]) +
+        " before your next game.</small>"
+      : "No major swings found.") +
+    "</div>"
+  );
+}
+function studyPanel() {
+  return (
+    row(
+      "<b>" +
+        esc(g.reason || opening(g.moves)) +
+        " " +
+        esc(g.result || "") +
+        "</b>" +
+        sp +
+        favoriteButton(g, favorite),
+    ) +
+    row(
+      [
+        ["chevrons-left", 0],
+        ["chevron-left", ply - 1],
+        ["chevron-right", ply + 1],
+        ["chevrons-right", g.moves.length],
+      ]
+        .map(([ic, i]) => mini(ic, () => jump(i), "Navigate"))
+        .join(""),
+      "equal",
+    ) +
+    (branch ? btn("Return to game", () => jump(selectedId), "undo") : "") +
+    (cfg.commentary
+      ? '<section id="commentary">' +
+        row(
+          "<h3>Coach notes</h3>" +
+            sp +
+            mini("rotate-ccw", replayNote, "Replay current note") +
+            mini("square", stopVoice, "Stop reading"),
+        ) +
+        row(
+          btn(
+            cfg.readCoach ? "Read aloud on" : "Read aloud",
+            toggleVoice,
+            "audio-lines",
+            "tiny " + (cfg.readCoach ? "active" : ""),
+            "Toggle automatic reading",
+          ) +
+            btn(
+              "Voice",
+              voicePicker,
+              "sliders-horizontal",
+              "tiny",
+              "Coach voice",
+            ),
+          "wrap",
+        ) +
+        '<div id="spokenNotes" aria-live="polite"></div></section>'
+      : "") +
+    cfg.order
+      .filter((t) => t !== "Review" || g.moves.length)
+      .map(
+        (t) =>
+          "<details " +
+          (cfg[t] ? "" : "open") +
+          " " +
+          act((el) => {
+            cfg[t] = !el.open;
+            save();
+          }, "ontoggle") +
+          "><summary>" +
+          t +
+          "</summary>" +
+          (t === "Analysis"
+            ? analysis()
+            : t === "Review"
+              ? report()
+              : t === "Moves"
+                ? notation(branch ? c.history() : g.moves)
+                : '<textarea id=notes data-game="' +
+                  (g.id || "") +
+                  '" placeholder="Game notes">' +
+                  esc(g.notes) +
+                  "</textarea>" +
+                  btn("Save notes", () => {
+                    g.notes = $("#notes").value;
+                    saveStudy();
+                  })) +
+          "</details>",
+      )
+      .join("") +
+    btn(
+      "Practice from here",
+      () => {
+        if (c.isGameOver()) return notice("Choose an earlier position");
+        const fen = c.fen();
+        modal(
+          "Choose your side",
+          "<p>" +
+            (c.turn() === "w" ? "White" : "Black") +
+            " to move. If you choose the other side, the bot moves first.</p>" +
+            row(
+              ["White", "Black"]
+                .map((name) =>
+                  btn("Play as " + name, () => {
+                    close();
+                    begin(game(fen, [], name[0].toLowerCase()));
+                  }),
+                )
+                .join(""),
+              "equal",
+            ),
+        );
+      },
+      "swords",
+    ) +
+    btn("Save variation", () => {
+      study({
+        ...g,
+        id: uid(),
+        owner: profile,
+        date: Date.now(),
+        moves: c.history(),
+        report: null,
+        result: "*",
+        reason: "Variation",
+        bot: null,
+      });
+      persist();
+      notice("Saved");
+    })
+  );
+}
+function saveStudy() {
+  if (!g.id)
+    Object.assign(g, {
+      id: uid(),
+      owner: profile,
+      date: Date.now(),
+      moves: c.history(),
+    });
+  persist();
+  notice("Saved");
+}
+function favorite() {
+  g.star = !g.star;
+  saveStudy();
+  panel();
+  notice(g.star ? "Added to favorites" : "Removed from favorites");
+}
+async function review() {
+  if (reviewing) return;
+  let x = g,
+    p = new Chess(x.start),
+    a = [];
+  reviewing = true;
+  try {
+    let before = await reviewEngine(p.fen(), 10, 2);
+    for (let [i, san] of x.moves.entries()) {
+      progress = "Reviewing " + (i + 1) + " / " + x.moves.length;
+      if (g === x && state === "study" && $("#review"))
+        $("#review").textContent = progress;
+      let m = p.move(san),
+        after = p.isGameOver() ? [] : await reviewEngine(p.fen(), 10, 2);
+      if (!before.length) break;
+      a.push({
+        ...grade(
+          before,
+          after[0]?.score ?? (p.isCheckmate() ? -10000 : 0),
+          m,
+          p.history(),
+        ),
+        side: m.color,
+      });
+      before = after;
+    }
+    x.report = a;
+    if (state === "study" && g === x) refreshReview();
+    await persist(x);
+  } finally {
+    reviewing = false;
+    if (state === "study") panel();
+  }
+}
+function estimate() {
+  let arr = games
+    .filter((x) => x.me && x.result !== "*")
+    .slice(0, 40)
+    .flatMap((x) =>
+      x.bot == null
+        ? [x[color(x.me) + "Elo"]].filter(Boolean)
+        : [x[color(other(x.me)) + "Elo"] + outcome(x) * 220],
+    );
+  return Math.min(
+    3400,
+    Math.max(200, Math.round((avg(arr) || 1200) / 50) * 50),
+  );
+}
+function outcome(x) {
+  return x.result === "1/2-1/2"
+    ? 0
+    : x.result === (x.me === "w" ? "1-0" : "0-1")
+      ? 1
+      : -1;
+}
+function weakness(r) {
+  return r.best.includes("#")
+    ? "checkmate"
+    : r.best.includes("+")
+      ? "forcing checks"
+      : r.best.includes("x")
+        ? "captures"
+        : r.phase.toLowerCase() + " decisions";
+}
+function mistakes() {
+  return games
+    .flatMap((x) =>
+      (x.report || [])
+        .map((r, i) => ({ ...r, i, x }))
+        .filter((r) => r.loss >= 5 && r.side === x.me),
+    )
+    .sort((a, b) => b.loss - a.loss);
+}
+function group(arr, fn) {
+  let m = new Map();
+  for (let x of arr) {
+    let k = fn(x);
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(x);
+  }
+  return [...m].sort((a, b) => b[1].length - a[1].length);
+}
+function stats() {
+  let a = games.filter((x) => x.me && x.result && x.result !== "*"),
+    rates = a
+      .slice()
+      .reverse()
+      .map(
+        (x) =>
+          x[color(x.me) + "Elo"] ||
+          x[color(other(x.me)) + "Elo"] + 220 * outcome(x),
+      )
+      .filter(Boolean),
+    r = a.flatMap((x) => (x.report || []).filter((r) => r.side === x.me));
+  let record = (b) =>
+    [1, 0, -1]
+      .map((o, i) => {
+        let n = b.filter((x) => outcome(x) === o).length;
+        return (
+          n +
+          [" W", " D", " L"][i] +
+          (b.length ? " (" + Math.round((100 * n) / b.length) + "%)" : "")
+        );
+      })
+      .join(" · ");
+  let table = (t, arr, f) =>
+    '<div class="card stack"><h3>' +
+    t +
+    "</h3>" +
+    group(arr, f)
+      .slice(0, 20)
+      .map(([k, b]) =>
+        row(
+          "<div>" +
+            esc(k) +
+            "</div><small>" +
+            (arr === a ? record(b) : b.length) +
+            "</small>",
+          "end",
+        ),
+      )
+      .join("") +
+    "</div>";
+  return (
+    '<div class=stack><div class="card stack"><h2>' +
+    (rates.length
+      ? estimate() + " estimated Elo"
+      : "Play or import games to build your rating") +
+    "</h2>" +
+    record(a) +
+    " · " +
+    (r.length ? accuracy(r) + "% accuracy" : "Review games for accuracy") +
+    plot(
+      rates.map((v) => v - avg(rates)),
+      (i) => notice("Rating " + rates[i]),
+    ) +
+    "<small>Recent playing strength combines public ratings with bot results. Bot estimates are uncalibrated.</small></div><div class=grid>" +
+    table("Color", a, (x) => color(x.me)) +
+    table("Time control", a, (x) => x.time) +
+    table("Recurring mistakes", mistakes(), weakness) +
+    table("Openings", a, (x) => opening(x.moves).split(":")[0]) +
+    "</div></div>"
+  );
+}
+let filter = "",
+  stars = false,
+  limit = 40;
+function favoriteButton(x, action) {
+  return btn(
+    "",
+    action,
+    "heart",
+    "flat favorite" + (x.star ? " loved" : ""),
+    x.star ? "Unfavorite" : "Favorite",
+  );
+}
+function resultLabel(x) {
+  if (x.result === "1/2-1/2") return "Draw · ½–½";
+  if (!["w", "b"].includes(x.me) || !["1-0", "0-1"].includes(x.result))
+    return esc(x.result);
+  const won = outcome(x) === 1;
+  return (
+    '<strong class="gameResult ' +
+    (won ? "won" : "lost") +
+    '">' +
+    (won ? "Won" : "Lost") +
+    " · " +
+    esc(x.result) +
+    "</strong>"
+  );
+}
+function library() {
+  $("#list").innerHTML =
+    games
+      .filter(
+        (x) =>
+          (!stars || x.star) &&
+          [
+            x.white,
+            x.black,
+            x.notes,
+            x.time,
+            x.result,
+            x.url,
+            opening(x.moves),
+            new Date(x.date).toLocaleDateString(),
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(filter),
+      )
+      .slice(0, limit)
+      .map(
+        (x) =>
+          '<div class="card stack">' +
+          row(
+            "<b>" +
+              esc(x.white + " vs " + x.black) +
+              "</b>" +
+              sp +
+              favoriteButton(x, () => {
+                x.star = !x.star;
+                persist(x);
+                library();
+              }),
+          ) +
+          "<small>" +
+          new Date(x.date).toLocaleDateString() +
+          " · " +
+          esc(x.time) +
+          " · " +
+          resultLabel(x) +
+          "<br>" +
+          esc(opening(x.moves)) +
+          "</small>" +
+          row(
+            btn("Analyze", () => study(x), "chart-spline") +
+              (x.bot != null && x.result === "*"
+                ? btn("Resume", () => begin(x))
+                : "") +
+              (x.report ? "Reviewed" : ""),
+          ) +
+          "</div>",
+      )
+      .join("") +
+    (games.length > limit
+      ? btn("Load more", () => {
+          limit += 40;
+          library();
+        })
+      : "");
+  paint();
+}
+function pages() {
+  $("#page").innerHTML =
+    view === "Statistics"
+      ? stats()
+      : view === "Library"
+        ? "<div class=stack>" +
+          row(
+            field(
+              "filter",
+              filter,
+              "Search players, openings, dates, URLs or notes",
+            ) +
+              btn(
+                "Favorites",
+                () => {
+                  stars = !stars;
+                  pages();
+                },
+                "heart",
+                stars ? "active loved" : "",
+              ) +
+              mini("archive", backups, "Backup or restore"),
+          ) +
+          "<div class=grid id=list></div></div>"
+        : '<div class=grid><div class="stack card"><h2>Chess.com</h2><p>Connect a username to sync public standard games on startup and every hour. Paste a game link after syncing to open it.</p>' +
+          field("username", cfg.username, "Chess.com username") +
+          btn(
+            "Sync games",
+            () => sync($("#username").value.trim()),
+            "refresh-cw",
+            "primary",
+          ) +
+          btn("Disconnect", () => {
+            cfg.username = "";
+            save();
+            pages();
+          }) +
+          "<small id=status>" +
+          esc(syncText) +
+          "</small>" +
+          field("url", "", "Chess.com game URL") +
+          btn("Open game", openURL) +
+          '</div><div class="card stack"><h2>Paste PGN or FEN</h2><textarea id=pgn rows=9></textarea>' +
+          btn("Analyze", () => {
+            let t = $("#pgn").value.trim();
+            if (validateFen(t).ok)
+              study({ start: t, moves: [], white: profile, black: "Study" });
+            else {
+              let x = parsePGN(t);
+              persist(x);
+              study(x);
+            }
+          }) +
+          "</div></div>";
+  if (view === "Library") {
+    $("#filter").oninput = (e) => {
+      filter = e.target.value.toLowerCase();
+      library();
+    };
+    library();
+  }
+  paint();
+}
+function parsePGN(t) {
+  let p = new Chess();
+  p.loadPgn(t);
+  if (!p.history().length) throw Error("No playable moves found");
+  let h = p.getHeaders();
+  return {
+    id: uid(),
+    owner: profile,
+    date: Date.now(),
+    start: h.FEN || start,
+    moves: p.history(),
+    white: h.White || "White",
+    black: h.Black || "Black",
+    result: h.Result || "*",
+    time: h.TimeControl || "Unlimited",
+  };
+}
+let syncing = false;
+async function sync(name) {
+  if (syncing || !name) return;
+  cfg.username = name.toLowerCase();
+  save();
+  syncing = true;
+  let update = (t) => {
+    syncText = t;
+    if ($("#status")) $("#status").textContent = t;
+  };
+  let get = async (month) => {
+    let r = await fetch(
+      "/api/archive/" + encodeURIComponent(name) + "?month=" + month,
+    );
+    if (!r.ok)
+      throw Error("Archive unavailable. Check the username or retry later.");
+    return r.json();
+  };
+  try {
+    update("Fetching months…");
+    let months = (await get("archives")).archives.reverse(),
+      seen = new Set(games.map((x) => x.url)),
+      count = 0,
+      skip = 0;
+    for (let url of months) {
+      if (cfg.username !== name.toLowerCase()) break;
+      let month = url.slice(-7);
+      if (cfg.synced?.[name + month] && months.indexOf(url) > 1) continue;
+      update(month + " · " + count + " new games");
+      let batch = [];
+      for (let item of (await get(month)).games) {
+        if (seen.has(item.url) || item.rules !== "chess") continue;
+        try {
+          let x = parsePGN(item.pgn);
+          Object.assign(x, {
+            url: item.url,
+            date: item.end_time * 1000,
+            me: item.white.username.toLowerCase() === cfg.username ? "w" : "b",
+            whiteElo: item.white.rating,
+            blackElo: item.black.rating,
+            time: item.time_class,
+          });
+          batch.push(x);
+          seen.add(item.url);
+        } catch {
+          skip++;
+        }
+      }
+      await db.setMany(batch.map((x) => [x.id, x]));
+      games.push(...batch);
+      count += batch.length;
+      games.sort((a, b) => b.date - a.date);
+      cfg.synced ??= {};
+      cfg.synced[name + month] = true;
+      save();
+    }
+    update(
+      count +
+        " added · " +
+        skip +
+        " unreadable · " +
+        new Date().toLocaleTimeString(),
+    );
+  } catch (e) {
+    update(e.message);
+  } finally {
+    syncing = false;
+    if (view === "Library") library();
+  }
+}
+async function openURL() {
+  let url = $("#url").value,
+    id = url.match(/(?:live|daily)\/(\d+)/)?.[1];
+  if (!id) return notice("Enter a live or daily game link");
+  let x = games.find((x) => x.url?.endsWith("/" + id));
+  if (x) return study(x);
+  notice("Sync a player in this game first, or paste its PGN.");
+}
+
+let topic = "Plan",
+  query = "",
+  rep = false;
+function training() {
+  topic = "Plan";
+  state = "train";
+  lesson = null;
+  view = "Training";
+  g = {};
+  ori = "white";
+  c = new Chess();
+  render();
+}
+function trainingPanel() {
+  if (lesson)
+    return (
+      "<h2>" +
+      esc(lesson.name) +
+      "</h2><p>" +
+      color(c.turn()) +
+      " to move</p><p>" +
+      esc(lesson.feedback) +
+      "</p>" +
+      (!lesson.done
+        ? btn(
+            "Hint",
+            () => {
+              lesson.feedback = idea(c.fen(), lesson.moves[0]);
+              panel();
+              arrow(
+                c
+                  .moves({ verbose: true })
+                  .find((m) => m.san === lesson.moves[0]).lan,
+              );
+            },
+            "lightbulb",
+          )
+        : btn("Analyze position", () =>
+            study({
+              start: lesson.start,
+              moves: c.history(),
+              white: "White",
+              black: "Black",
+            }),
+          )) +
+      (lesson.generated ? lessonTools(lesson) : "") +
+      btn("Training menu", training, "arrow-left")
+    );
+  return (
+    tabs(["Plan", "Openings", "Editor"], topic, (v) => {
+      topic = v;
+      panel();
+      if (v === "Openings") explore();
+    }) +
+    (topic === "Openings"
+      ? field("query", query, "Search openings") +
+        btn(rep ? "All openings" : "My repertoire", () => {
+          rep = !rep;
+          panel();
+          explore();
+        }) +
+        '<div id=explorer class="stack scroll"></div>'
+      : topic === "Editor"
+        ? editor()
+        : plan())
+  );
+}
+const mates = [
+  "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1",
+  "7k/8/5KQ1/8/8/8/8/8 w - - 0 1",
+  "6k1/5ppp/8/8/2B5/8/8/3Q2K1 w - - 0 1",
+];
+function plan() {
+  let a = mistakes(),
+    due = a.filter(
+      (r) => !r.x.report[r.i].due || r.x.report[r.i].due <= Date.now(),
+    ),
+    focus = group(a, weakness)[0]?.[0] || "piece development";
+  const mate = due.find((r) => r.best.endsWith("#"));
+  const tactic = due.find((r) => /[x+]/.test(r.best)) || due[0];
+  const session = [
+    ...new Set(
+      [
+        mate,
+        tactic,
+        ...due.filter((r) => weakness(r) === focus),
+        ...due,
+      ].filter(Boolean),
+    ),
+  ].slice(0, 5);
+  return (
+    "<h2>Your training plan</h2><p>Focus on " +
+    focus +
+    ". " +
+    (a.length
+      ? "Review " +
+        Math.min(5, due.length) +
+        " due positions, then play at " +
+        estimate() +
+        " Elo."
+      : "Review your games to unlock personalized drills.") +
+    "</p>" +
+    "<h3>Endless training</h3>" +
+    row(
+      "<select id=exercise><option>Adaptive mix</option><option>Tactics</option><option>Calculation</option><option>Mate in one</option><option>Endgame</option><option>Practice position</option></select>" +
+        btn(
+          "Generate",
+          () => generateLesson($("#exercise").value),
+          "sparkles",
+          "primary",
+        ),
+    ) +
+    btn("Daily puzzle", daily, "calendar-days", "primary") +
+    btn(
+      mate ? "Checkmate drill · From your games" : "Checkmate drill",
+      () =>
+        mate
+          ? retry(mate.x, mate.i)
+          : drill(
+              "Mate in one",
+              mates[Math.floor(Math.random() * 3)],
+              [],
+              false,
+              true,
+            ),
+      "crown",
+    ) +
+    btn(
+      "Tactical training",
+      () =>
+        tactic
+          ? retry(tactic.x, tactic.i)
+          : drill("Knight fork", "3q3k/8/8/4N3/8/8/8/6K1 w - - 0 1", ["Nf7+"]),
+      "target",
+    ) +
+    btn(
+      "Endgame practice",
+      () => {
+        cfg.side = "w";
+        begin(game("7k/8/8/8/8/3K4/8/R7 w - - 0 1"));
+      },
+      "chess-rook",
+    ) +
+    btn(
+      "Play adaptive bot",
+      () => {
+        cfg.adapt = true;
+        cfg.elo = estimate();
+        save();
+        navigate("Play");
+      },
+      "bot",
+    ) +
+    "<b>Practice set · " +
+    session.length +
+    " positions</b>" +
+    session
+      .map((r) =>
+        btn(weakness(r) + " · " + r.x.moves[r.i], () => retry(r.x, r.i)),
+      )
+      .join("")
+  );
+}
+async function daily() {
+  try {
+    let data = await (
+        await fetch("https://lichess.org/api/puzzle/daily")
+      ).json(),
+      p = new Chess();
+    for (let m of data.game.pgn.split(" ").slice(0, data.puzzle.initialPly + 1))
+      p.move(m);
+    let fen = p.fen(),
+      moves = data.puzzle.solution.map((m) => p.move(m).san);
+    if (view === "Training")
+      drill("Lichess daily · " + data.puzzle.id, fen, moves, true);
+  } catch {
+    drill(
+      "Daily mate",
+      mates[Math.floor(Date.now() / 86400000) % 3],
+      [],
+      false,
+      true,
+    );
+  }
+}
+function retry(x, i) {
+  let p = position(x, i);
+  const mate = x.report[i].best.endsWith("#");
+  drill(
+    mate ? "Mate in one" : "Find the improvement",
+    p.fen(),
+    [x.report[i].best],
+    false,
+    mate,
+    {
+      x,
+      i,
+    },
+  );
+}
+function drill(name, fen, moves, auto = false, mate = false, retryInfo) {
+  lesson = {
+    name,
+    start: fen,
+    moves: [...moves],
+    auto,
+    mate,
+    retryInfo,
+    feedback: mate ? "Deliver checkmate in one move." : "Find the next move.",
+  };
+  view = "Training";
+  state = "drill";
+  g = { start: fen, moves: [], white: "White", black: "Black" };
+  c = new Chess(fen);
+  ori = color(c.turn());
+  if (mate) lesson.moves = c.moves().filter((s) => s.endsWith("#"));
+  render();
+}
+function checkDrill(m) {
+  let l = lesson,
+    correct = l.mate ? c.isCheckmate() : l.moves[0] === m.san;
+  if (!correct) {
+    c.undo();
+    l.failed = true;
+    l.feedback =
+      "Try again. " +
+      (l.mate ? "Find a forcing check." : idea(c.fen(), l.moves[0]));
+  } else {
+    l.moves.shift();
+    l.feedback = idea(m.before, m.san);
+    if (l.auto && l.moves.length) c.move(l.moves.shift());
+    if (l.mate || !l.moves.length) {
+      l.done = true;
+      state = "done";
+      l.feedback = "Solved! " + l.feedback;
+      if (l.retryInfo) {
+        let { x, i } = l.retryInfo,
+          r = x.report[i];
+        r.streak = l.failed ? 0 : (r.streak || 0) + 1;
+        r.due = Date.now() + 86400000 * Math.min(30, 2 ** r.streak);
+        persist(x);
+      }
+    }
+  }
+  arrow();
+  board();
+  panel();
+}
+function explore() {
+  $("#query").oninput = (e) => {
+    query = e.target.value;
+    explore();
+  };
+  cfg.rep ??= [];
+  $("#explorer").innerHTML = lines
+    .filter(
+      (x) =>
+        (!rep || cfg.rep.includes(x.name)) &&
+        (x.name + x.eco).toLowerCase().includes(query.toLowerCase()),
+    )
+    .slice(0, 35)
+    .map(
+      (x) =>
+        "<div><b>" +
+        esc(x.name) +
+        "</b><br><small>" +
+        esc(x.moves.join(" ")) +
+        "</small>" +
+        row(
+          btn("Learn", () => drill(x.name, start, x.moves), "", "tiny") +
+            btn(
+              "Explore",
+              () =>
+                study({
+                  white: "White",
+                  black: "Black",
+                  start,
+                  moves: x.moves,
+                }),
+              "",
+              "tiny",
+            ) +
+            mini(
+              cfg.rep.includes(x.name) ? "bookmark-check" : "bookmark",
+              () => {
+                cfg.rep = cfg.rep.includes(x.name)
+                  ? cfg.rep.filter((n) => n !== x.name)
+                  : [...cfg.rep, x.name];
+                save();
+                explore();
+              },
+              "Toggle repertoire",
+            ),
+        ) +
+        "</div>",
+    )
+    .join("");
+  paint();
+}
+let pieces = "KQRBNPkqrbnp.",
+  symbols = "♔♕♖♗♘♙♚♛♜♝♞♟·",
+  brush = "K",
+  edit = start
+    .split(" ")[0]
+    .replaceAll("/", "")
+    .replace(/\d/g, (n) => ".".repeat(n))
+    .split("");
+function editor() {
+  return (
+    "<h3>Position editor</h3>" +
+    row(
+      [...pieces]
+        .map((p, i) => btn(symbols[i], () => (brush = p), "", "tiny"))
+        .join(""),
+      "wrap",
+    ) +
+    "<div class=edit>" +
+    edit
+      .map((p, i) =>
+        btn(symbols[pieces.indexOf(p)], (el) => {
+          edit[i] = brush;
+          el.textContent = symbols[pieces.indexOf(brush)];
+          $("#fen").value =
+            edit
+              .join("")
+              .match(/.{8}/g)
+              .map((s) => s.replace(/\.+/g, (m) => m.length))
+              .join("/") + " w - - 0 1";
+        }),
+      )
+      .join("") +
+    "</div>" +
+    field("fen", start) +
+    btn("Analyze FEN", () => {
+      let fen = $("#fen").value.trim(),
+        p = new Chess(fen);
+      if (
+        p.isAttacked(
+          p
+            .board()
+            .flat()
+            .find((t) => t && t.type === "k" && t.color !== p.turn()).square,
+          p.turn(),
+        )
+      )
+        throw Error("Opponent cannot already be in check");
+      study({ start: fen, moves: [], white: "White", black: "Black" });
+    })
+  );
+}
+function layout() {
+  modal(
+    "Layout",
+    block(
+      "Board width",
+      "<input type=range min=320 max=1000 value=" +
+        cfg.size +
+        " " +
+        act((el) => {
+          cfg.size = el.value;
+          save();
+          theme();
+        }, "oninput") +
+        ">",
+    ) +
+      btn("Swap board and panel", () => {
+        cfg.reverse = !cfg.reverse;
+        save();
+        theme();
+      }) +
+      "<b>Analysis panel order</b>" +
+      cfg.order
+        .map((k, i) =>
+          row(
+            k +
+              sp +
+              mini("arrow-up", () => reorder(i, -1), "Move up") +
+              mini("arrow-down", () => reorder(i, 1), "Move down"),
+          ),
+        )
+        .join("") +
+      btn("Reset layout", () => {
+        Object.assign(cfg, {
+          order: ["Review", "Analysis", "Moves", "Notes"],
+          size: 780,
+          reverse: false,
+        });
+        save();
+        render();
+        layout();
+      }),
+  );
+}
+function reorder(i, d) {
+  let a = cfg.order;
+  a.splice((i + d + 3) % 3, 0, a.splice(i, 1)[0]);
+  save();
+  if (state === "study") panel();
+  layout();
+}
+function settings() {
+  let tab = "General",
+    page = 0;
+  const tabsList = ["General", "Pieces", "Boards", "Texture", "Coach"];
+  const change = (k, v) => {
+    cfg[k] = v;
+    if (k === "silent" && v) {
+      mic.stop();
+      stopVoice();
+    }
+    save();
+    theme();
+    board();
+  };
+  const pick = (key, item) => {
+    change(key, item);
+    draw();
+  };
+  const general = () =>
+    '<div class="prefGrid">' +
+    Object.entries({
+      light: "Light theme",
+      silent: "Mute sounds",
+      noLegal: "Hide legal moves",
+      noCoords: "Hide coordinates",
+      noAnim: "Disable animations",
+      noPre: "Disable premoves",
+      noLast: "Hide last move",
+      noCheck: "Hide check",
+    })
+      .map(
+        ([key, title]) =>
+          "<label>" +
+          title +
+          "<input type=checkbox " +
+          (cfg[key] ? "checked" : "") +
+          " " +
+          act((el) => change(key, el.checked), "onchange") +
+          "></label>",
+      )
+      .join("") +
+    "</div>" +
+    row(
+      '<label class="bgButton">Background image<input type=file accept="image/*" ' +
+        act((el) => {
+          const f = el.files[0];
+          if (!f) return;
+          if (f.size > 1500000) return notice("Choose an image under 1.5 MB");
+          let reader = new FileReader();
+          reader.onload = () => change("bg", reader.result);
+          reader.readAsDataURL(f);
+        }, "onchange") +
+        "></label>" +
+        btn("Clear", () => change("bg", ""), "x", "tiny") +
+        btn("Coach voice and speed", voicePicker, "audio-lines", "tiny"),
+      "wrap",
+    );
+  const coach = () =>
+    block(
+      "Stockfish depth",
+      select([8, 10, 12, 14, 16, 18], cfg.depth, (v) => {
+        change("depth", +v);
+        if (state === "study") analyze();
+      }),
+    ) +
+    block(
+      "Ollama model",
+      select(models, cfg.model, (v) => change("model", v)),
+    ) +
+    btn("Coach voice and speed", voicePicker, "audio-lines");
+  function gallery() {
+    const pieces = tab === "Pieces",
+      texture = tab === "Texture";
+    const key = pieces ? "set" : texture ? "texture" : "theme";
+    const list = pieces
+      ? Object.keys(designs)
+      : texture
+        ? textures
+        : Object.keys(palettes);
+    const current = cfg[key] ?? "Smooth";
+    const compact = innerHeight < 510;
+    const cols = innerWidth < 620 ? 2 : 3;
+    const rows = compact ? 1 : innerHeight < 675 ? 2 : 3;
+    const size = cols * rows,
+      pages = Math.ceil(list.length / size);
+    if (page < 0) page = Math.max(0, Math.floor(list.indexOf(current) / size));
+    page = Math.min(page, pages - 1);
+    const cards = list
+      .slice(page * size, (page + 1) * size)
+      .map((item) => {
+        const label = pieces ? designs[item] : item;
+        let preview;
+        if (pieces) {
+          const kind = artwork(item) === "none" ? item : "sprite";
+          preview =
+            '<span class="piecePreview cg-wrap ' +
+            kind +
+            '" style="--art:' +
+            artwork(item) +
+            '">' +
+            ["white", "black"]
+              .flatMap((col) =>
+                roles.map(
+                  (role) => '<piece class="' + col + " " + role + '"></piece>',
+                ),
+              )
+              .join("") +
+            "</span>";
+        } else {
+          const colors = palettes[texture ? cfg.theme : item] || [
+            cfg.dark || "#779657",
+            cfg.pale || "#eeeed2",
+          ];
+          preview =
+            '<span class="boardPreview" style="--dark:' +
+            colors[0] +
+            ";--pale:" +
+            colors[1] +
+            ";--texture:" +
+            surface(texture ? item : cfg.texture) +
+            '"></span>';
+        }
+        return btn(
+          preview +
+            "<span>" +
+            esc(label) +
+            (item === current ? " ✓" : "") +
+            "</span>",
+          () => pick(key, item),
+          "",
+          "sample" + (item === current ? " active" : ""),
+          label,
+        );
+      })
+      .join("");
+    const pager =
+      pages > 1
+        ? mini(
+            "chevron-left",
+            () => {
+              page = (page + pages - 1) % pages;
+              draw();
+            },
+            "Previous page",
+          ) +
+          "<small>" +
+          (page + 1) +
+          " / " +
+          pages +
+          "</small>" +
+          mini(
+            "chevron-right",
+            () => {
+              page = (page + 1) % pages;
+              draw();
+            },
+            "Next page",
+          )
+        : "";
+    const custom =
+      tab === "Boards"
+        ? btn(
+            "Custom",
+            () => pick("theme", "Custom"),
+            "palette",
+            "tiny" + (cfg.theme === "Custom" ? " active" : ""),
+          ) +
+          (cfg.theme === "Custom"
+            ? ["dark", "pale"]
+                .map(
+                  (k, i) =>
+                    '<input type=color title="' +
+                    k +
+                    '" value="' +
+                    (cfg[k] || ["#779657", "#eeeed2"][i]) +
+                    '" ' +
+                    act((el) => change(k, el.value), "oninput") +
+                    ">",
+                )
+                .join("")
+            : "")
+        : "";
+    return (
+      '<div class="gallery" style="--cols:' +
+      cols +
+      ";--rows:" +
+      rows +
+      '">' +
+      cards +
+      "</div>" +
+      row(custom + sp + pager, "pageControls")
+    );
+  }
+  function draw() {
+    modal(
+      "Settings",
+      '<div class="settingsTabs">' +
+        tabsList
+          .map((t) =>
+            btn(
+              t,
+              () => {
+                tab = t;
+                page = -1;
+                draw();
+              },
+              "",
+              t === tab ? "active" : "",
+            ),
+          )
+          .join("") +
+        "</div>" +
+        (tab === "General" ? general() : tab === "Coach" ? coach() : gallery()),
+    );
+  }
+  const resize = () => {
+    if (dialog.open && dialog.querySelector(".settingsTabs")) draw();
+  };
+  window.addEventListener("resize", resize);
+  dialog.addEventListener(
+    "close",
+    () => window.removeEventListener("resize", resize),
+    { once: true },
+  );
+  draw();
+}
+function profiles() {
+  let switchTo = (n) => {
+    if (!n || state === "live")
+      return notice("Finish or leave your game first");
+    localStorage.profile = n;
+    location.reload();
+  };
+  modal(
+    "Local profiles",
+    [
+      ...new Set([
+        profile,
+        "Player",
+        ...Object.keys(localStorage)
+          .filter((x) => x.startsWith("prefs:"))
+          .map((x) => x.slice(6)),
+      ]),
+    ]
+      .map((n) => btn(esc(n), () => switchTo(n)))
+      .join("") +
+      field("newname", "", "Name") +
+      btn("Create profile", () => switchTo($("#newname").value.trim())),
+  );
+}
+function wire(link) {
+  if (conn) {
+    link.close();
+    return;
+  }
+  conn = link;
+  link.on("open", () => {
+    if (host && friend && state === "setup") {
+      let x = game();
+      link.send({ start: true, side: other(x.me), time: x.time });
+      close();
+      begin(x);
+    }
+  });
+  link.on("data", (d) => {
+    try {
+      if (link !== conn) return;
+      if (
+        d.start &&
+        !host &&
+        state === "setup" &&
+        ["w", "b"].includes(d.side) &&
+        ([...controls].includes(d.time) ||
+          /^\d{1,3} *\+ *\d{1,3}$/.test(d.time))
+      ) {
+        close();
+        let x = game();
+        x.me = d.side;
+        x.white = x.me === "w" ? profile : "Friend";
+        x.black = x.me === "b" ? profile : "Friend";
+        x.time = d.time;
+        x.clock = { w: seconds(x.time), b: seconds(x.time) };
+        begin(x);
+        return;
+      }
+      if (state !== "live" || !friend) return;
+      if (d.claim && claimable()) finish("Draw claimed");
+      else if (d.resign) finish("Resignation", g.me);
+      else if (d.draw && confirm("Accept draw?")) {
+        link.send({ accept: true });
+        finish("Draw agreed");
+      } else if (d.accept && g.offered) finish("Draw agreed");
+      else if (typeof d.move === "string" && c.turn() !== g.me)
+        played(c.move(d.move));
+    } catch {
+      notice("Invalid message ignored");
+    }
+  });
+  link.on("close", () => {
+    if (conn === link && friend && state === "live") {
+      g.reason = "Disconnected";
+      study(g);
+      notice("Peer disconnected");
+    }
+  });
+}
+dialog.addEventListener("close", () => {
+  if (state === "setup" && peer && !dialog.open) {
+    peer.destroy();
+    peer = null;
+  }
+});
+window.addEventListener("keydown", (e) => {
+  if (
+    state === "study" &&
+    !$("dialog[open]") &&
+    !["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) &&
+    ["ArrowLeft", "ArrowRight"].includes(e.key)
+  )
+    jump(ply + (e.key === "ArrowLeft" ? -1 : 1));
+});
+const postJSON = async (url, data) => {
+  const r = await fetch("/api/" + url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  if (!r.ok) throw Error("Request failed");
+  return r.json();
+};
+function updateDialog() {
+  const info = desktop.updateInfo();
+  modal(
+    "ChessLab " + desktop.hardware().version,
+    "<p>ChessLab checks GitHub Releases for new versions. Only releases signed by ChessLab are accepted.</p>" +
+      block("GitHub repository", field("repo", info.repo, "owner/repository")) +
+      "<label><input id=automatic type=checkbox " +
+      (desktop.prefs().updates === "no" ? "" : "checked") +
+      "> Download automatically and install on exit</label><p>Checks at launch and every six hours. Active games stay open.</p><p id=updateStatus role=status>" +
+      esc(info.status) +
+      "</p>" +
+      row(
+        btn(
+          "Save",
+          () => {
+            $("#updateStatus").textContent = desktop.configureUpdates(
+              $("#repo").value.trim(),
+              $("#automatic").checked,
+            );
+          },
+          "save",
+          "primary",
+        ) +
+          btn(
+            "Check now",
+            () => {
+              $("#updateStatus").textContent = desktop.checkUpdates().status;
+            },
+            "refresh-cw",
+          ),
+      ),
+  );
+  let previous = info.status;
+  const poll = setInterval(() => {
+    if (!$("#updateStatus") || !dialog.open) return clearInterval(poll);
+    const status = desktop.updateInfo().status;
+    if (previous !== status) $("#updateStatus").textContent = previous = status;
+  }, 1200);
+}
+function wizard(first = false) {
+  const h = desktop.hardware(),
+    tier =
+      h.ram >= 32 && h.cores >= 12
+        ? "expert"
+        : h.ram >= 16
+          ? "advanced"
+          : h.ram >= 8
+            ? "balanced"
+            : "light";
+  modal(
+    first ? "Welcome to ChessLab" : "Optional components",
+    (first
+      ? block("Local player", field("playerName", profile)) +
+        block("Chess.com sync · optional", field("syncName"))
+      : "") +
+      "<p>" +
+      h.ram +
+      " GB RAM · " +
+      h.cores +
+      " threads · " +
+      h.free +
+      " GB free</p>" +
+      label("Local AI coach · " + tier + " recommended") +
+      '<select id=tier><option value="">Stockfish only / existing Ollama</option><option value=light>Light · 0.4 GB</option><option value=balanced>Balanced · 1.1 GB</option><option value=advanced>Advanced · 2.5 GB</option><option value=expert>Expert · 5 GB</option></select>' +
+      "<label><input type=checkbox id=voices> Spoken coaching · Piper</label><label><input type=checkbox id=listen> Voice commands · Whisper</label><p id=progress></p>" +
+      btn(
+        first ? "Start ChessLab" : "Install selected",
+        async () => {
+          const items = [
+            $("#tier").value,
+            $("#voices").checked ? "voice" : "",
+            $("#listen").checked ? "microphone" : "",
+          ].filter(Boolean);
+          if (items.length) {
+            if (
+              h.free <
+              ({ light: 2, balanced: 3, advanced: 5, expert: 8 }[
+                $("#tier").value
+              ] || 2)
+            )
+              throw Error("Free more disk space before downloading");
+            await postJSON("components", { items });
+          }
+          if (first) {
+            const name = $("#playerName").value.trim().slice(0, 32) || profile;
+            localStorage.profile = name;
+            localStorage["prefs:" + name] = JSON.stringify({
+              ...JSON.parse(localStorage["prefs:" + name] || "{}"),
+              username: $("#syncName").value.trim(),
+            });
+            localStorage.setup = "yes";
+            location.reload();
+          } else checkComponents();
+        },
+        "download",
+        "primary",
+      ),
+  );
+  checkComponents();
+}
+let pending = false;
+async function checkComponents() {
+  const x = await fetch("/api/components").then((r) => r.json());
+  const msg =
+    x.error ||
+    (x.finished
+      ? "Components ready"
+      : x.label
+        ? x.label +
+          " · " +
+          Math.round((100 * (x.done || 0)) / (x.total || 1)) +
+          "%"
+        : "");
+  if ($("#progress"))
+    $("#progress").textContent =
+      "Installed · " + (x.installed.join(", ") || "Core") + "  " + msg;
+  if (x.label && !x.finished && !x.error) pending = true;
+  if ((pending || x.error) && (x.finished || x.error)) {
+    pending = false;
+    notice(msg);
+    if (!x.error) {
+      models = await fetch("/api/models").then((r) => r.json());
+      cfg.model = models[0];
+      save();
+    }
+  }
+}
+checkComponents();
+setInterval(() => {
+  if (pending || $("#progress")) checkComponents();
+}, 2000);
+
+let social,
+  challenge,
+  account,
+  handle = "",
+  people = [],
+  lastPulse = "",
+  lastNotice = "",
+  cloud;
+function socialMessage(msg) {
+  if ($("#socialMsg") && dialog.open) $("#socialMsg").textContent = msg;
+  else notice(msg);
+}
+function attempt(fn) {
+  return async (el) => {
+    el.disabled = true;
+    try {
+      await fn();
+    } catch (e) {
+      socialMessage(e.message);
+    } finally {
+      el.disabled = false;
+    }
+  };
+}
+function updatePeople(id, name, users) {
+  const changed = account !== id || handle !== name;
+  account = id;
+  handle = name;
+  people = users;
+  const received = users
+    .filter((x) => x.relation === "received")
+    .map((x) => x.name)
+    .sort()
+    .join(", ");
+  if (received !== lastNotice && received)
+    notice("Friend requests from " + received);
+  lastNotice = received;
+  if (changed) {
+    social?.destroy();
+    social = null;
+    challenge = null;
+    if (handle) online();
+    if (dialog.open && $("#socialMsg")) friends();
+  }
+  renderPeople();
+}
+const activeFriend = (x) =>
+  x.relation === "friend" && x.peer && x.seen?.toMillis() > Date.now() - 120000;
+function pulse(force = false) {
+  if (!social?.open || !handle) return;
+  const key = social.id + state;
+  if (force || key !== lastPulse) {
+    lastPulse = key;
+    cloud
+      .pulse(social.id, state === "live")
+      .catch((e) => socialMessage(e.message));
+  }
+}
+function online() {
+  if (social && !social.destroyed) {
+    if (social.disconnected) social.reconnect();
+    return;
+  }
+  social = new Peer("chesslab-" + uid());
+  social.on("open", () => {
+    pulse(true);
+    renderPeople();
+  });
+  social.on("error", () => {
+    challenge = null;
+    socialMessage("Could not connect to player. Reopen Friends to retry.");
+  });
+  social.on("connection", (link) => {
+    link.once("data", (d) => {
+      const contact = people.find(
+        (x) => activeFriend(x) && x.peer === link.peer,
+      );
+      if (
+        !contact ||
+        d?.kind !== "challenge" ||
+        !["w", "b"].includes(d.side) ||
+        typeof d.time !== "string" ||
+        !(
+          controls.slice(0, -1).includes(d.time) ||
+          /^\d{1,3} *\+ *\d{1,3}$/.test(d.time)
+        )
+      )
+        return link.close();
+      if (
+        state === "live" ||
+        challenge ||
+        !confirm(
+          contact.name +
+            " challenges you · " +
+            d.time +
+            " · You play " +
+            color(d.side) +
+            ". Accept?",
+        )
+      )
+        return link.send({ kind: "declined" });
+      link.send({ kind: "accepted" });
+      matchFriend(link, contact.name, d.side, d.time);
+    });
+  });
+}
+function matchFriend(link, name, side, t) {
+  close();
+  navigate("Play");
+  friend = true;
+  host = true;
+  conn = null;
+  wire(link);
+  const x = game(start, [], side);
+  x[color(other(side))] = name;
+  x.time = t;
+  x.clock = { w: seconds(t), b: seconds(t) };
+  begin(x);
+}
+function inviteFriend(x) {
+  if (
+    !social?.open ||
+    challenge ||
+    state === "live" ||
+    !activeFriend(x) ||
+    x.busy
+  )
+    return socialMessage("Both players must be online and free.");
+  const link = (challenge = social.connect(x.peer, { reliable: true })),
+    side = cfg.side === "r" ? pickOne(["w", "b"]) : cfg.side,
+    t = time();
+  socialMessage("Waiting for " + x.name);
+  link.on("open", () =>
+    link.send({ kind: "challenge", side: other(side), time: t }),
+  );
+  link.once("data", (d) => {
+    if (challenge !== link) return;
+    challenge = null;
+    if (
+      d?.kind === "accepted" &&
+      state !== "live" &&
+      people.some((y) => y.id === x.id && y.peer === x.peer)
+    )
+      matchFriend(link, x.name, side, t);
+    else {
+      socialMessage("Challenge declined");
+      link.close();
+    }
+  });
+  setTimeout(() => {
+    if (challenge === link) {
+      challenge = null;
+      link.close();
+      socialMessage("Challenge expired");
+    }
+  }, 60000);
+}
+function renderPeople() {
+  const box = $("#socialList");
+  if (!box || !dialog.open) return;
+  $("#presence").textContent = social?.open ? "Online" : "Connecting…";
+  const key = JSON.stringify(
+    people.map((x) => [x.name, x.relation, x.peer, !!activeFriend(x), x.busy]),
+  );
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.innerHTML =
+    ["received", "sent", "friend"]
+      .map((kind, i) => {
+        const list = people.filter((x) => x.relation === kind);
+        if (!list.length) return "";
+        return (
+          "<h3>" +
+          ["Requests", "Sent", "Friends"][i] +
+          "</h3>" +
+          list
+            .map((x) =>
+              row(
+                "<b>" +
+                  esc(x.name) +
+                  "</b>" +
+                  sp +
+                  (i === 0
+                    ? btn(
+                        "Accept",
+                        attempt(() => cloud.accept(x.id)),
+                        "check",
+                        "primary",
+                      )
+                    : i === 1
+                      ? "Pending"
+                      : !activeFriend(x)
+                        ? "Offline"
+                        : x.busy
+                          ? "In game"
+                          : "Online" +
+                            btn(
+                              "Challenge",
+                              () => inviteFriend(x),
+                              "swords",
+                              "primary",
+                            )) +
+                  btn(
+                    ["Decline", "Cancel", "Remove"][i],
+                    attempt(() => {
+                      if (i !== 2 || confirm("Remove " + x.name + "?"))
+                        return cloud.remove(x.id);
+                    }),
+                  ),
+              ),
+            )
+            .join("")
+        );
+      })
+      .join("") || "<p>Search for a username to send your first request.</p>";
+  paint();
+}
+function friends() {
+  const msg = "<small id=socialMsg role=status></small>";
+  if (!cloud)
+    return modal(
+      "Friends",
+      "<p>Online accounts are waiting for the publisher to connect Firebase. Local games and training are available.</p>",
+    );
+  if (!account)
+    return modal(
+      "Friends",
+      '<p>Use email for private sign-in. Other players see only your username.</p><input id=email type=email placeholder="Email"><input id=password type=password placeholder="Password">' +
+        row(
+          [false, true]
+            .map((create) =>
+              btn(
+                create ? "Create account" : "Sign in",
+                attempt(() =>
+                  cloud.login($("#email").value, $("#password").value, create),
+                ),
+                "",
+                create ? "" : "primary",
+              ),
+            )
+            .join(""),
+        ) +
+        btn(
+          "Reset password",
+          attempt(async () => {
+            await cloud.reset($("#email").value);
+            socialMessage("Check your email for a reset link.");
+          }),
+        ) +
+        msg,
+    );
+  const logout = btn(
+    "Sign out",
+    attempt(async () => {
+      if (state === "live") throw Error("Finish the game first.");
+      await cloud.logout();
+    }),
+  );
+  if (!handle)
+    return modal(
+      "Choose a unique username",
+      "<p>3–24 characters. Your permanent public name starts with a letter and can include digits and underscores.</p>" +
+        field("handle", "", "Username") +
+        btn(
+          "Claim username",
+          attempt(() => cloud.claim($("#handle").value)),
+          "check",
+          "primary",
+        ) +
+        msg +
+        logout,
+    );
+  online();
+  modal(
+    "Friends · " + esc(handle),
+    row("<small id=presence></small>" + sp + logout) +
+      row(
+        field("findUser", "", "Exact username") +
+          btn(
+            "Search",
+            attempt(async () => {
+              $("#found").innerHTML = "";
+              const n = await cloud.find($("#findUser").value);
+              $("#found").innerHTML = row(
+                esc(n) +
+                  sp +
+                  (people.some((x) => x.name === n)
+                    ? "Already listed"
+                    : btn(
+                        "Send request",
+                        attempt(async () => {
+                          await cloud.send(n);
+                          $("#found").innerHTML = "";
+                          socialMessage("Request sent");
+                        }),
+                        "user-plus",
+                        "primary",
+                      )),
+              );
+              paint();
+            }),
+            "search",
+          ),
+      ) +
+      "<div id=found></div>" +
+      msg +
+      "<small>Play settings · " +
+      esc(time()) +
+      " · " +
+      (cfg.side === "r" ? "Random" : color(cfg.side)) +
+      '</small><div class="stack scroll" style="max-height:40vh" id=socialList></div>',
+  );
+  renderPeople();
+}
+setInterval(() => {
+  pulse(true);
+  renderPeople();
+}, 55000);
+setInterval(() => {
+  pulse();
+  renderPeople();
+}, 2000);
+
+const pickOne = (a) => a[Math.floor(Math.random() * a.length)];
+const seenPositions = new Set();
+let generator;
+function candidate(mode) {
+  const p = new Chess();
+  if (mode === "Mate in one" || mode === "Endgame") {
+    p.clear();
+    const squares = Array.from(
+      { length: 64 },
+      (_, i) => "abcdefgh"[i % 8] + (1 + Math.floor(i / 8)),
+    );
+    const place = (type, color, choices = squares) => {
+      const sq = pickOne(choices.filter((s) => !p.get(s)));
+      p.put({ type, color }, sq);
+    };
+    place(
+      "k",
+      "b",
+      squares.filter((s) => /[ah18]/.test(s)),
+    );
+    place("k", "w");
+    if (mode === "Mate in one") {
+      place("q", "w");
+      place(pickOne(["q", "r", "b", "n"]), "w");
+    } else {
+      for (const side of ["w", "b"]) {
+        place(pickOne(["n", "r", "b"]), side);
+        for (let i = 0; i < 3; i++)
+          place(
+            "p",
+            side,
+            squares.filter((s) => !/[18]/.test(s)),
+          );
+      }
+    }
+    if (
+      p.inCheck() ||
+      p.isAttacked(p.findPiece({ type: "k", color: "b" })[0], "w")
+    )
+      return;
+  } else {
+    const opening = pickOne(lines);
+    for (const san of opening?.moves.slice(0, 12) || []) p.move(san);
+    const count = 3 + Math.floor(Math.random() * 14);
+    for (let i = 0; i < count; i++) {
+      const list = p.moves();
+      if (!list.length) return;
+      p.move(pickOne(list));
+    }
+  }
+  if (!p.isGameOver() && !seenPositions.has(p.fen())) return p;
+}
+async function chooseExercise() {
+  const focus = group(mistakes(), weakness)[0]?.[0] || "general";
+  const modes = [
+    "Mate in one",
+    "Tactics",
+    "Calculation",
+    "Endgame",
+    "Practice position",
+  ];
+  const fallback =
+    focus === "checkmate"
+      ? modes[0]
+      : focus.startsWith("endgame")
+        ? modes[3]
+        : pickOne(modes);
+  if (!cfg.model) return fallback;
+  const prompt =
+    "Select a fresh chess exercise for " +
+    estimate() +
+    " Elo. Most frequent weakness is " +
+    focus +
+    ". Previous drill was " +
+    (lesson?.name || "none") +
+    ". Rotate topics. Respond with one exact label only from " +
+    modes.join(", ");
+  try {
+    const choice = await Promise.race([
+      postJSON("coach", { model: cfg.model, prompt }),
+      new Promise((r) => setTimeout(() => r(""), 8000)),
+    ]);
+    return (
+      modes.find((m) => choice.toLowerCase().includes(m.toLowerCase())) ||
+      fallback
+    );
+  } catch {
+    return fallback;
+  }
+}
+async function generateLesson(request) {
+  const id = ++token;
+  modal(
+    "Building a position",
+    "<p>Stockfish is checking candidate moves…</p>" + btn("Cancel", close),
+  );
+  const mode = request === "Adaptive mix" ? await chooseExercise() : request;
+  generator ||= engine();
+  try {
+    while (
+      dialog.open &&
+      token === id &&
+      view === "Training" &&
+      dialog.textContent.includes("Building a position")
+    ) {
+      await new Promise((r) => setTimeout(r, 10));
+      const p = candidate(mode);
+      if (
+        !p ||
+        (mode === "Mate in one" && !p.moves().some((m) => m.endsWith("#")))
+      )
+        continue;
+      const fen = p.fen(),
+        [best, next] = await generator(fen, 10, 2);
+      if (
+        !best ||
+        !next ||
+        !dialog.open ||
+        token !== id ||
+        !dialog.textContent.includes("Building a position")
+      )
+        continue;
+      if (
+        mode === "Tactics" &&
+        (!/[x+#]/.test(best.line[0]) ||
+          best.score - next.score < 130 ||
+          best.score < 0)
+      )
+        continue;
+      if (mode === "Calculation") {
+        if (best.line.length < 3 || best.score - next.score < 60) continue;
+        p.move(best.line[0]);
+        p.move(best.line[1]);
+        const [follow, alt] = await generator(p.fen(), 10, 2);
+        if (!follow || (alt && follow.score - alt.score < 50)) continue;
+        best.line[2] = follow.line[0];
+        if (
+          !dialog.open ||
+          token !== id ||
+          !dialog.textContent.includes("Building a position")
+        )
+          return;
+      }
+      if (mode === "Endgame" && best.score - next.score < 35) continue;
+      seenPositions.add(fen);
+      if (seenPositions.size > 2000)
+        seenPositions.delete(seenPositions.values().next().value);
+      close();
+      const moves = best.line.slice(0, mode === "Calculation" ? 3 : 1);
+      drill(mode, fen, moves, true, mode === "Mate in one");
+      lesson.generated = request;
+      lesson.solution = moves;
+      if (!lesson.mate)
+        lesson.feedback =
+          mode === "Calculation"
+            ? "Find the engine line through your next two moves."
+            : "Find Stockfish’s top move.";
+      panel();
+      return;
+    }
+  } catch (e) {
+    close();
+    notice(e.message);
+  }
+}
+async function coachLesson(l) {
+  const line = l.solution.join(" ");
+  l.feedback = "Engine line · " + line + " — " + idea(l.start, l.solution[0]);
+  panel();
+  if (!cfg.model) return;
+  try {
+    const tip = await postJSON("coach", {
+      model: cfg.model,
+      prompt:
+        "Give one short chess practice tip for a " +
+        estimate() +
+        " Elo player. Exercise " +
+        l.name +
+        ". FEN " +
+        l.start +
+        ". Verified line " +
+        line +
+        ". Explain the idea without additional variations.",
+    });
+    if (lesson === l && typeof tip === "string") {
+      l.feedback += " Coach · " + tip.slice(0, 450);
+      panel();
+    }
+  } catch {}
+}
+function lessonTools(l) {
+  return (
+    btn(
+      "Next position",
+      () => generateLesson(l.generated),
+      "refresh-cw",
+      "primary",
+    ) +
+    btn("Explain solution", () => coachLesson(l), "lightbulb") +
+    btn(
+      "Practice against bot",
+      () =>
+        modal(
+          "Choose your side",
+          ["w", "b"]
+            .map((side) =>
+              btn(color(side), () => {
+                close();
+                friend = false;
+                lesson = null;
+                begin(game(l.start, [], side));
+              }),
+            )
+            .join(""),
+        ),
+      "swords",
+    )
+  );
+}
+
+save();
+render();
+if (!localStorage.setup) wizard(true);
+try {
+  cloud = connect(
+    await fetch("/firebase-config.json").then((r) => r.json()),
+    desktop.emulator,
+    updatePeople,
+    (e) => socialMessage(e.message),
+  );
+} catch {
+  notice("Online services unavailable");
+}
+load().catch(() => notice("Opening database unavailable"));
+fetch("/api/models")
+  .then((r) => r.json())
+  .then((a) => {
+    models = a;
+    if (!models.includes(cfg.model)) cfg.model = models[0];
+  })
+  .catch(() => {});
+if (cfg.username) sync(cfg.username);
+setInterval(() => sync(cfg.username), 3600000);
+
+setInterval(() => {
+  let refs = new Set(
+    [
+      ...document.querySelectorAll("[onclick],[onchange],[oninput],[ontoggle]"),
+    ].flatMap((el) =>
+      el
+        .getAttributeNames()
+        .filter((a) => a.startsWith("on"))
+        .map((k) => Number(el.getAttribute(k).match(/runAction\((\d+)/)?.[1])),
+    ),
+  );
+  for (let id of handlers.keys()) if (!refs.has(id)) handlers.delete(id);
+}, 30000);
+
+function backups() {
+  modal(
+    "Local library",
+    "<p>Keep a separate copy of your games, notes and favorites. Restore adds missing games to the current profile. Reviews can be regenerated.</p>" +
+      btn(
+        "Download backup",
+        () => {
+          let a = document.createElement("a");
+          a.href = URL.createObjectURL(
+            new Blob(
+              [
+                JSON.stringify({
+                  chesslab: 1,
+                  games: games.map(({ report, ...x }) => x),
+                }),
+              ],
+              { type: "application/json" },
+            ),
+          );
+          a.download =
+            "ChessLab-" + new Date().toISOString().slice(0, 10) + ".json";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        },
+        "download",
+      ) +
+      block(
+        "Restore backup",
+        '<input type=file accept=".json" ' +
+          act(async (el) => {
+            let data = JSON.parse(await el.files[0].text());
+            if (data.chesslab !== 1 || !Array.isArray(data.games))
+              throw Error("Choose a ChessLab backup");
+            let known = new Set(
+                games.map((x) => x.date + ":" + x.moves.join(" ")),
+              ),
+              batch = [];
+            for (let item of data.games) {
+              if (
+                !Number.isFinite(item.date) ||
+                typeof item.start !== "string" ||
+                !Array.isArray(item.moves) ||
+                item.moves.some((m) => typeof m !== "string")
+              )
+                throw Error("Invalid game data");
+              let x = {
+                owner: profile,
+                id: uid(),
+                date: item.date,
+                start: item.start,
+                moves: position(item).history(),
+                notes: String(item.notes || ""),
+                star: !!item.star,
+                white: String(item.white),
+                black: String(item.black),
+                result: String(item.result || "*"),
+                time: String(item.time || "Unlimited"),
+                url: String(item.url || ""),
+                me: ["w", "b"].includes(item.me) ? item.me : undefined,
+                whiteElo: Number(item.whiteElo) || undefined,
+                blackElo: Number(item.blackElo) || undefined,
+              };
+              let id = x.date + ":" + x.moves.join(" ");
+              if (known.has(id)) continue;
+              if (
+                Number.isInteger(item.bot) &&
+                bots[item.bot] &&
+                item.clock &&
+                Number.isFinite(item.clock.w) &&
+                Number.isFinite(item.clock.b)
+              ) {
+                x.bot = item.bot;
+                x.clock = { w: item.clock.w, b: item.clock.b };
+                x.base = Number(item.base) || 0;
+              }
+              batch.push(x);
+              known.add(id);
+            }
+            await db.setMany(batch.map((x) => [x.id, x]));
+            games.push(...batch);
+            games.sort((a, b) => b.date - a.date);
+            close();
+            pages();
+            notice(batch.length + " games restored");
+          }, "onchange") +
+          ">",
+      ),
+  );
+}
+window.addEventListener("pagehide", () => {
+  if (state === "live") persist();
+});
+
+// Only review positions are evaluated here. Never expose engine hints in a match.
+function quickLines(fen) {
+  if (!quickCache.has(fen)) {
+    if (quickCache.size >= 120)
+      quickCache.delete(quickCache.keys().next().value);
+    quickCache.set(fen, reviewEngine(fen, 10, 2));
+  }
+  return quickCache.get(fen);
+}
+async function refreshReview() {
+  const snapshot = currentReview;
+  if (!snapshot || state !== "study") return;
+  const moves = snapshot.moves;
+  const valid = () => snapshot === currentReview && state === "study";
+  for (
+    let offset = 0;
+    offset < Math.min(moves.length, cfg.commentary ? 3 : 1);
+    offset++
+  ) {
+    const i = moves.length - 1 - offset,
+      m = moves[i];
+    let r = (!branch || i < selectedId) && g.report?.[i];
+    if (!r) {
+      const before = await quickLines(m.before);
+      if (!valid() || !before.length) return;
+      const afterPosition = new Chess(m.after);
+      const after =
+        afterPosition.isGameOver() || (!offset && c.isGameOver())
+          ? []
+          : await quickLines(m.after);
+      if (!valid()) return;
+      r = grade(
+        before,
+        after[0]?.score ?? (afterPosition.isCheckmate() ? -10000 : 0),
+        m,
+        moves.slice(0, i + 1).map((x) => x.san),
+      );
+    }
+    const number = m.before.split(" ")[5] + (m.color === "w" ? ". " : "… ");
+    const better = r.best !== m.san && r.loss >= 2;
+    const reason = idea(m.before, better ? r.best : m.san);
+    const side = m.color === "w" ? "White" : "Black";
+    const text = better
+      ? side + " could have played " + r.best + " instead. " + reason
+      : reason;
+    snapshot.notes[offset] = { m, r, number, text };
+    drawReview();
+  }
+}
+function drawReview() {
+  const s = currentReview;
+  if (!s || state !== "study" || s.fen !== c.fen()) return;
+  const latest = s.notes[0],
+    badge = $("#moveBadge");
+  badge.hidden = !latest;
+  if (latest) {
+    const { m, r } = latest;
+    const [symbol, ...words] = r.tag.split(" ");
+    let x = m.to.charCodeAt(0) - 97,
+      y = 8 - Number(m.to[1]);
+    if (ori === "black") {
+      x = 7 - x;
+      y = 7 - y;
+    }
+    badge.style.left = (x + 0.96) * 12.5 + "%";
+    badge.style.top = (y + 0.04) * 12.5 + "%";
+    badge.textContent = symbol;
+    badge.dataset.kind = words[0];
+    badge.setAttribute("aria-label", m.san + " · " + r.tag);
+    badge.title = words.join(" ");
+    const moves = s.moves.map((m) => m.san);
+    const name =
+      words[0] === "Book" && g.start === start && book.get(moves.join(" "));
+    badge.classList.toggle("bookControl", !!name);
+    badge.onclick = null;
+    badge.onkeydown = null;
+    badge.removeAttribute("role");
+    badge.removeAttribute("tabindex");
+    if (name) {
+      badge.title = name;
+      badge.dataset.edge = x < 3 ? "left" : x > 4 ? "right" : "center";
+      badge.setAttribute("aria-label", "Practice " + name);
+      badge.setAttribute("role", "button");
+      badge.tabIndex = 0;
+      badge.onclick = () => practiceOpening(moves);
+      badge.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          badge.click();
+        }
+      };
+    }
+  }
+  const bar = $("#evaluation"),
+    label = $("#evalText"),
+    fill = $("#whiteFill");
+  const mate = c.isCheckmate();
+  const n = mate
+    ? c.turn() === "w"
+      ? -10000
+      : 10000
+    : c.isGameOver()
+      ? 0
+      : variations.length
+        ? variations[0].score * (c.turn() === "w" ? 1 : -1)
+        : latest?.r.score;
+  const white = (n ?? 0) >= 0;
+  const bottom = white === (ori === "white");
+  const share =
+    Math.abs(n) > 9800
+      ? white
+        ? 100
+        : 0
+      : 50 + 44 * Math.tanh((n ?? 0) / 480);
+  fill.style.height = share + "%";
+  fill.style.top = ori === "white" ? "auto" : "0";
+  fill.style.bottom = ori === "white" ? "0" : "auto";
+  label.style.top = bottom ? "auto" : "7px";
+  label.style.bottom = bottom ? "7px" : "auto";
+  label.style.color = white ? "#17191a" : "#fff";
+  label.textContent =
+    n == null
+      ? "…"
+      : mate
+        ? "#"
+        : Math.abs(n) > 9800
+          ? score(Math.abs(n))
+          : Math.abs(n / 100).toFixed(1);
+  bar.title =
+    n == null
+      ? "Evaluating…"
+      : (n === 0 ? "Equal" : white ? "White" : "Black") +
+        (mate ? " wins by checkmate" : " · " + score(n));
+  bar.setAttribute("aria-label", bar.title);
+  const box = $("#spokenNotes");
+  if (!box) return;
+  const best = variations[0]?.line[0];
+  const side = c.turn() === "w" ? "White" : "Black";
+  const lead =
+    s.tip ||
+    (best
+      ? best.endsWith("#")
+        ? side + " can now deliver checkmate with " + best + "."
+        : side + " can play " + best + ". " + idea(c.fen(), best)
+      : "");
+  if (lead) coachHistory.set(s.fen, lead);
+  const rows = s.notes.map(({ m, r, number, text }, i) => {
+    let note = text;
+    const followUp = coachHistory.get(m.after);
+    if (followUp) note += " " + followUp;
+    if (i === 0)
+      s.speech =
+        (m.color === "w" ? "White" : "Black") +
+        " played " +
+        m.san +
+        ". " +
+        r.tag.split(" ").slice(1).join(" ") +
+        ". " +
+        note;
+    return (
+      '<div class="coachEntry"><b>' +
+      esc(number + m.san) +
+      "</b> <span>" +
+      (r.tag === "📖 Book"
+        ? bookControl(
+            s.moves.slice(0, s.moves.length - i).map((move) => move.san),
+          )
+        : esc(r.tag)) +
+      "</span><p>" +
+      esc(note) +
+      "</p></div>"
+    );
+  });
+  const html =
+    rows.join("") ||
+    "<p>" +
+      esc(
+        s.moves.length
+          ? "Checking the move…"
+          : lead || "Evaluating the position…",
+      ) +
+      "</p>";
+  if (box.innerHTML !== html) box.innerHTML = html;
+  if (!s.moves.length) s.speech = lead;
+  if (
+    cfg.readCoach &&
+    !cfg.silent &&
+    s.speech &&
+    (lead || c.isGameOver()) &&
+    s.spoken !== s.speech
+  ) {
+    s.spoken = s.speech;
+    readNote(s.speech);
+  }
+}

@@ -1,0 +1,354 @@
+[
+  {
+    "group": "runtime",
+    "url": "https://www.python.org/ftp/python/3.13.2/python-3.13.2-embed-amd64.zip",
+    "file": "python",
+    "hash": "1e803610b140cbf69dfa2ceaaeb39651bef75a239c381289e827c30862a27b93",
+    "size": 10854852,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/2e/22/61932d4cc8cd39fe970a7ede457e32babee43bbc2b0ace51e235456ddb57/piper_tts-1.9.2-cp39-abi3-win_amd64.whl",
+    "file": "python",
+    "hash": "0c89e953a9a8dd43fbac1137774607a6d8dc41364575c8ac743e17f5b1ff526c",
+    "size": 34802488,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/05/99/49ee85903dee060d9f08297b4a342e5e0bcfca2f027a07b4ee0a38ab13f9/faster_whisper-1.2.1-py3-none-any.whl",
+    "file": "python",
+    "hash": "79a66ad50688c0b794dd501dc340a736992a6342f7f95e5811be60b5224a26a7",
+    "size": 1118909,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/6b/d0/e684dc38aa450adc3734d3fd757d331728a90cb3e14812199ab874b7ed5d/av-19.1.0-cp312-abi3-win_amd64.whl",
+    "file": "python",
+    "hash": "08f65c244f6101d295d0562d7fccec842322c6835559054408d5a07a47b85bd7",
+    "size": 30079904,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/47/fd/f380317a25375cbf461efd4ca766c34c73a338547280858463779735da52/ctranslate2-4.9.5-cp313-cp313-win_amd64.whl",
+    "file": "python",
+    "hash": "d0afb4e99871a7561d4ac2e8014b7641987f73a79c2c5a3455327f05ccf4ef42",
+    "size": 24416126,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/3f/46/7eaf352186f0255785a32016ea418f1f8a835b660a91c2cf14af70474ed5/huggingface_hub-2.8.0-py3-none-any.whl",
+    "file": "python",
+    "hash": "e70940e7dda7b2c49d5bfe521d380501322ba9b96c33745318ffd902793c5ad6",
+    "size": 874943,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/6f/ee/a776ccc71ba54de3739c20c7c815d9695c55db1d08e2b3c621452676c23f/onnxruntime-1.32.0-cp313-cp313-win_amd64.whl",
+    "file": "python",
+    "hash": "c7f9aa98036ba2a47aa041a4a8c6d0a1f7bfe1bde44c131dcd15ce334f2f148d",
+    "size": 16697937,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/9a/70/875f4a23bfc4731703a5835487d0d2fb999031bd415e7d17c0ae615c18b7/pathvalidate-3.3.1-py3-none-any.whl",
+    "file": "python",
+    "hash": "5263baab691f8e1af96092fa5137ee17df5bdfbd6cff1fcac4d6ef4bc2e1735f",
+    "size": 24305,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/d1/6c/24f074c9a0efb98e61b20aafe6b2641922d5db24e447d5d6daffd9e17555/tokenizers-0.23.3-cp310-abi3-win_amd64.whl",
+    "file": "python",
+    "hash": "1f0823bb00c5fdc98e487354d54dd55a03848d61a1a0bf29a68c77f24f3b26c3",
+    "size": 2872101,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/62/3b/1be88874b4a3ba59026e1eb28bf3a1e9b56641162e86cbfd38baeb3282d9/tqdm-4.70.2-py3-none-any.whl",
+    "file": "python",
+    "hash": "5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e",
+    "size": 80326,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl",
+    "file": "python",
+    "hash": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+    "size": 126163,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/98/67/9a25620cfe8714d1cbc824dfa137726f51c3f96907d03481d59dc4b9a826/filelock-4.7.0-py3-none-any.whl",
+    "file": "python",
+    "hash": "4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b",
+    "size": 250968,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/6c/c0/a98505f18594f1bce828bb159cec0fcf9860562f1a2c85913409fc8f3d9e/fsspec-2026.9.0-py3-none-any.whl",
+    "file": "python",
+    "hash": "8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f",
+    "size": 221738,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/1c/6a/4339ce338aac94277456b0e9fd6dde4c5673fce39980c23c62847777b704/hf_xet-1.8.2-cp38-abi3-win_amd64.whl",
+    "file": "python",
+    "hash": "314b8ad7f03acfa754cbe42f4e3776da9b5f5e53ee833a5de529ed098cceaaa2",
+    "size": 4147924,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/89/cf/47238c5b6763fb4467dd13e2b5a2c17b95bf96838280421a8f9818655c9b/httpx2-2.18.2-py3-none-any.whl",
+    "file": "python",
+    "hash": "fd5a5442460e9ee9ca8c20cb8a804353a6405b53ede0deb63eecc530e357acc9",
+    "size": 100319,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/83/18/be7c49a7aa79290e42d8458b6d011d6f10f08f5d2f610fe9a35ed973cf60/httpcore2-2.18.2-py3-none-any.whl",
+    "file": "python",
+    "hash": "cd1679a427a9ae15145b8c5489d38f1a2e3eaf800c6172ad5047c4eb0fececf9",
+    "size": 87423,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/45/74/bb9161943fb65caf24e4bb04c788f5c7815e6cb78ac595e7f46781033c82/numpy-2.5.5-cp313-cp313-win_amd64.whl",
+    "file": "python",
+    "hash": "e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68",
+    "size": 12573354,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl",
+    "file": "python",
+    "hash": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+    "size": 140049,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/42/58/ad17a11e101083565f338e9d21aa31bff4a10a81cbfec25f3dc6153bee11/protobuf-7.37.1-cp310-abi3-win_amd64.whl",
+    "file": "python",
+    "hash": "95e9203bdda228df098d4edee78602d00d31939189cddebd488e2c3990834cc8",
+    "size": 473735,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/03/5e/5d53fea63184b75c8feac06df4c6ac13b63df5210fbcd1dbc73a99e4e726/pyyaml-6.0.5-cp313-cp313-win_amd64.whl",
+    "file": "python",
+    "hash": "3070a496f8da53a60a49c809704bb9114f12ddada9eac7c5adabf7b41dd62230",
+    "size": 154876,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl",
+    "file": "python",
+    "hash": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+    "size": 45571,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl",
+    "file": "python",
+    "hash": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
+    "size": 25335,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/e6/7f/bcc7654037a71c703a330be75a85a76b0b548c8d0edbfe092a662d268724/flatbuffers-26.12.11-py3-none-any.whl",
+    "file": "python",
+    "hash": "d66fbef33012bcb895eed8254f91ced8c3d5ef4ed6019ae3fe96195edd53e6b3",
+    "size": 30962,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl",
+    "file": "python",
+    "hash": "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026",
+    "size": 134521,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl",
+    "file": "python",
+    "hash": "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4",
+    "size": 70668,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl",
+    "file": "python",
+    "hash": "9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c",
+    "size": 19017,
+    "zip": true
+  },
+  {
+    "group": "runtime",
+    "url": "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl",
+    "file": "python",
+    "hash": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+    "size": 37515,
+    "zip": true
+  },
+  {
+    "group": "llama",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13723/llama-b13723-bin-win-cpu-x64.zip",
+    "file": "llama",
+    "hash": "79af08e3ce39df2de79030790e33036a82304c25cabcf662e769d38e23b8b2b2",
+    "size": 55000000,
+    "zip": true
+  },
+  {
+    "group": "light",
+    "url": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf",
+    "file": "light.gguf",
+    "hash": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+    "size": 396705472,
+    "zip": false
+  },
+  {
+    "group": "balanced",
+    "url": "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf",
+    "file": "balanced.gguf",
+    "hash": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+    "size": 1107409472,
+    "zip": false
+  },
+  {
+    "group": "advanced",
+    "url": "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_K_M.gguf",
+    "file": "advanced.gguf",
+    "hash": "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a",
+    "size": 2497281312,
+    "zip": false
+  },
+  {
+    "group": "expert",
+    "url": "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/a6adef130ffb23ddaf1a62fec9dced968c9bc482/Qwen3-8B-Q4_K_M.gguf",
+    "file": "expert.gguf",
+    "hash": "120307ba529eb2439d6c430d94104dabd578497bc7bfe7e322b5d9933b449bd4",
+    "size": 5027784512,
+    "zip": false
+  },
+  {
+    "group": "voice",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+    "file": "voice/en_US-lessac-medium.onnx",
+    "hash": "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f",
+    "size": 63201294,
+    "zip": false
+  },
+  {
+    "group": "voice",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
+    "file": "voice/en_US-lessac-medium.onnx.json",
+    "hash": "efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0",
+    "size": 4885,
+    "zip": false
+  },
+  {
+    "group": "voice",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx",
+    "file": "voice/en_US-ryan-medium.onnx",
+    "hash": "33b53106e049f68a51f014e4fa10bf5a04e0f7d6668692dc05228cc4554c1d71",
+    "size": 63221984,
+    "zip": false
+  },
+  {
+    "group": "voice",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json",
+    "file": "voice/en_US-ryan-medium.onnx.json",
+    "hash": "d29061675e660113d51f81650e922134d94cab750271f9ce2bcb05121f925a60",
+    "size": 6382,
+    "zip": false
+  },
+  {
+    "group": "voice",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alba/medium/en_GB-alba-medium.onnx",
+    "file": "voice/en_GB-alba-medium.onnx",
+    "hash": "1f9da809b6da1ef4190bb5dd6cce4f4af803274539e9cf9e0693085150bac3d7",
+    "size": 63221984,
+    "zip": false
+  },
+  {
+    "group": "voice",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alba/medium/en_GB-alba-medium.onnx.json",
+    "file": "voice/en_GB-alba-medium.onnx.json",
+    "hash": "ed4b1f015a8aae5eb26d4bdeed7b712c660f5698a0dd954aa6df9c8be60b900b",
+    "size": 6295,
+    "zip": false
+  },
+  {
+    "group": "voice",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx",
+    "file": "voice/en_GB-alan-medium.onnx",
+    "hash": "149984ff0aedb53d9d5a0051f5ce5d0532bca5237d7a8f16ec624d4d98904dd1",
+    "size": 63221984,
+    "zip": false
+  },
+  {
+    "group": "voice",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alan/medium/en_GB-alan-medium.onnx.json",
+    "file": "voice/en_GB-alan-medium.onnx.json",
+    "hash": "7031e69a78c5341023de991664157704abc5c2e1e8068cdf0e91c7338fcfe685",
+    "size": 6251,
+    "zip": false
+  },
+  {
+    "group": "microphone",
+    "url": "https://huggingface.co/Systran/faster-whisper-base.en/resolve/main/config.json",
+    "file": "whisper-base.en/config.json",
+    "hash": "f3bc3821e9fc76a27bae538e11ae5b677dcdd352b4600429ce7951d398569aeb",
+    "size": 2227,
+    "zip": false
+  },
+  {
+    "group": "microphone",
+    "url": "https://huggingface.co/Systran/faster-whisper-base.en/resolve/main/model.bin",
+    "file": "whisper-base.en/model.bin",
+    "hash": "2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef",
+    "size": 145216508,
+    "zip": false
+  },
+  {
+    "group": "microphone",
+    "url": "https://huggingface.co/Systran/faster-whisper-base.en/resolve/main/tokenizer.json",
+    "file": "whisper-base.en/tokenizer.json",
+    "hash": "929c5252409436dce1b38a75d1abbcb5e132d170d8e324e4e04ed915fa2d22df",
+    "size": 2128466,
+    "zip": false
+  },
+  {
+    "group": "microphone",
+    "url": "https://huggingface.co/Systran/faster-whisper-base.en/resolve/main/vocabulary.txt",
+    "file": "whisper-base.en/vocabulary.txt",
+    "hash": "ff77588746d3a2595d32ab5b69ffd7b95ce2441ac57533cb66fc3eb575a115cf",
+    "size": 422309,
+    "zip": false
+  }
+]

@@ -1,0 +1,49 @@
+# ChessLab
+
+[Download for Windows x64](https://github.com/AdjusterConsoleLLC/ChessLab/releases/latest)
+
+Play bots and friends, analyze games with Stockfish, and practice with generated puzzles. Optional local models provide coaching, speech and voice control.
+
+Run the ChessLab Intelligent Setup executable from the latest release on Windows x64. This unsigned build may trigger a publisher warning. Use its default installation folder and ChessLab Release shortcut. No separate server startup is necessary.
+
+## Getting started
+
+Choose a local name on first launch. Leave the Chess.com field empty for a blank library or enter a public username to sync. Each Windows user has a separate release directory at %APPDATA%\ChessLab Release. Profiles share one SQLite file and are for convenience, not access control. Close the app before copying library.sqlite for a manual backup. A version change creates a backup automatically. Uninstall preserves data. No migration of the personal installation happens automatically.
+
+Stockfish runs locally. The setup assistant suggests a Qwen3 tier based on memory and CPU threads. Choose one or use an existing Ollama installation. Open Components for download progress, retries, Piper speech or Whisper microphone support. Keep ChessLab open until installation finishes. Downloads require internet and are checked against the included SHA-256 catalog. Choose your preferred installed model in Settings. Larger models need more disk space and can be slow on CPUs. Automatic updates are on by default starting with version 1.1.1. Automatic downloads check at startup and every six hours and install on exit. Check now also downloads an available update.
+
+## Endless training
+
+Under Training → Plan choose an exercise and click Generate. Adaptive mix uses reviewed mistakes, estimated rating and the available coach to select a topic. Without a language model, a local rule selects a topic. Positions come from randomized opening continuations or newly composed endings. Stockfish ranks legal moves at depth 10. Calculation asks you to find two moves around a simulated reply. Mate in one accepts any immediate mate. Other drills follow the selected engine line, so another playable move may be rejected. Explain solution shows the engine line and requests optional model commentary, which can make mistakes. Use Next position as often as you like or Practice against bot to choose a side. Recent positions are excluded during the session. No lifetime uniqueness guarantee.
+
+## Friends
+
+Open Friends and use your email and password to register or sign in privately. Claim a unique public username once. Names are lowercase, 3–24 characters and start with a letter. Use Search with an exact username, then Send request. Requests wait for the recipient to accept or decline. Sign out before sharing a computer. Your login session is encrypted with Windows user credentials. People with access to the same Windows session can switch local profiles.
+
+Firebase stores account information, usernames, friendships, requests and temporary connection status. Game records, analysis and training stay local. Both players must run this release or newer and be online for challenges. Choose color and clock in Play → Friend, then choose Challenge. PeerJS uses public signaling and WebRTC. Direct connections may reveal network addresses to other players and some networks block them. Abrupt disconnects can take up to two minutes to appear offline. The free project has usage quotas.
+
+## Release updates
+
+On 1.1.0, open Updates, enter `AdjusterConsoleLLC/ChessLab`, enable automatic downloads and select Save. Close the app once the update is ready. Users of 1.0.0 need to run the latest installer once. Later releases use this repository automatically unless you disable downloads.
+
+### Publishing
+
+Increment the version, run npm run dist and then node tools/sign.cjs on the publisher computer. Keep the private signing key outside the project and back it up securely. Upload latest.yml and its matching installer to the same stable public GitHub release when authorized. A signed feed authenticates updates. It does not provide Windows Authenticode signing.
+
+## Building
+
+Use Node 24 and npm ci followed by npm run dist on Windows x64. The release source includes built web assets. Run Firebase emulators for auth and firestore using project demo-chesslab and firebase.json, then run node tests/smoke.mjs. Regenerate public/social.js with npm run social after editing tools/social.js. The --chesslab-test switch uses disposable directories in the Windows temporary folder. The optional PACKAGED=1 test launches the built executable and TEST_MODEL=1 also downloads the light model.
+
+
+## Credits
+
+ChessLab source is provided under GPLv3 or later. See LICENSE and licenses. Dependencies retain their own licenses.
+
+- Stockfish.js 19.0.2 Lite single-threaded WASM by the Stockfish contributors and Nathan Rugg, GPLv3, https://github.com/nmrugg/stockfish.js/tree/v19.0.2
+- Chessground 10.5.0 from Lichess, GPLv3 or later, https://github.com/lichess-org/chessground
+- Chess rules from chess.js, https://github.com/jhlywa/chess.js
+- Opening TSV files from https://github.com/lichess-org/chess-openings (CC0)
+- Merida set from https://github.com/lichess-org/lila/tree/master/public/piece/merida and Cburnett pieces by Colin M.L. Burnett through Chessground. See https://github.com/lichess-org/lila/blob/master/COPYING.md for art attribution.
+- Daily puzzle from Lichess. Game archives from the Chess.com published data API.
+- PeerJS, idb-keyval and Lucide icons. See local license notices.
+

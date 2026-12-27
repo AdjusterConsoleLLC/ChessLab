@@ -1,0 +1,64 @@
+{
+  "name": "chesslab-release",
+  "productName": "ChessLab Release",
+  "version": "1.1.1",
+  "description": "ChessLab desktop chess, practice and coaching",
+  "author": "ChessLab",
+  "license": "GPL-3.0-or-later",
+  "main": "main.cjs",
+  "type": "module",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "social": "esbuild tools/social.js --outfile=public/social.js --bundle --format=esm --minify"
+  },
+  "build": {
+    "appId": "org.chesslab.release",
+    "artifactName": "ChessLab-Intelligent-Setup-${version}-x64.exe",
+    "files": [
+      "*.cjs",
+      "public/**/*",
+      "!public/player.json",
+      "!public/sw.js",
+      "licenses/**",
+      "LICENSE",
+      "build/icon.png",
+      "components.json",
+      "publisher.json"
+    ],
+    "extraResources": [
+      "speech.py",
+      "listen.py",
+      "app-update.yml"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": "nsis",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "ChessLab Release",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "electronDist": "node_modules/electron/dist"
+  },
+  "dependencies": {
+    "adm-zip": "^0.6.1",
+    "electron-updater": "^6.8.11",
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "electron": "^42.11.18",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "firebase": "^13.5.1",
+    "firebase-tools": "^16.0.1",
+    "playwright": "^1.66.1"
+  }
+}
