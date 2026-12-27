@@ -71,6 +71,10 @@ Open Friends → Leaderboard or select a time pool in Statistics. Sign in on any
 
 Both players need 1.3 or newer. Both clients automatically submit the player names, time pool, result and ply count under a session digest. Pending results retry on sign-in or reconnect. Matched results of at least two plies update both standings atomically. Firestore rules verify the rating change and disallow replay. The receipts are private to the participants and project administrators. This checks agreement, not whether two users colluded. Earlier local estimates cannot set global standings. Bot games, imports and practice remain separate.
 
- Clock checks run every three seconds, pause after eight seconds without contact and close a stalled link after eighteen seconds. Use Rejoin for matching saved move histories with an online friend or from the same public pool. Both must agree. Voice must be rejoined.
+## Live game recovery in 1.4
+
+When both players have 1.4 or newer and keep the app open, a dropped connection pauses the clocks and starts a 25-second reconnect window. Silent connections are checked every three seconds. Clocks pause after eight seconds of silence and a new connection is attempted after eighteen seconds. ChessLab checks the original peer, session, colors and move history. One legal move in transit can be recovered. Conflicting histories never replace saved moves.
+
+Chat and unsent drafts survive a successful automatic reconnection. Voice shuts off and requires both players to join again. Select Save and disconnect to stop retrying. After a restart or timeout use Rejoin with an online friend or through the same public pool. Manual rejoining requires matching histories and both players' consent.
 
 Use Save drills on a shared answer or Save drills from here during review. Training → Plan stores up to 100 practice positions locally, rotates missed drills and tracks daily completions. Short endgames may yield fewer than five positions.

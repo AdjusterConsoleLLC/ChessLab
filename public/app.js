@@ -1,3 +1,4 @@
+import { reconcile } from "./recovery.js";
 import { sharedCoach } from "./shared-coach.js";
 import { matchChat } from "./match-chat.js";
 import { connect } from "./social.js";
@@ -567,6 +568,10 @@ function shell() {
   paint();
 }
 function navigate(n) {
+  if (match?.recovery) {
+    if (!confirm("Save the interrupted game and stop reconnecting?")) return;
+    saveInterrupted();
+  }
   if (
     state === "live" &&
     !confirm(
@@ -621,6 +626,7 @@ function board() {
     dests = new Map(),
     enabled =
       !paused &&
+      !match?.recovery &&
       !following() &&
       !(live ? terminal() : c.isGameOver()) &&
       (live || state === "study" || state === "drill");
@@ -1191,7 +1197,7 @@ setInterval(() => {
   let now = Date.now(),
     dt = (now - lastTick) / 1000;
   lastTick = now;
-  if (state !== "live" || paused || !seconds(g.time)) return;
+  if (state !== "live" || paused || match?.recovery || !seconds(g.time)) return;
   if (friend && match?.sync && now - match.lastSeen > 8000) {
     if (!match.lost) {
       match.lost = true;
@@ -1354,6 +1360,12 @@ function notation(moves = g.moves) {
   );
 }
 function livePanel() {
+  if (match?.recovery)
+    return (
+      '<div class="card stack" role=status><h2>Reconnecting… <span id=recoverySeconds>25s</span></h2><p>Clocks paused. Your position is saved. Voice will stay off until you join again.</p>' +
+      btn("Save and disconnect", saveInterrupted, "save") +
+      "</div>"
+    );
   return (
     row(
       "<h2>" +
@@ -3110,6 +3122,144 @@ function profiles() {
       btn("Create profile", () => switchTo($("#newname").value.trim())),
   );
 }
+function snapshotForResume() {
+  return {
+    session: g.session,
+    time: g.time,
+    side: g.me,
+    moves: g.moves,
+    clock: g.clock,
+  };
+}
+function cancelRecovery() {
+  const r = match?.recovery;
+  if (!r) return;
+  clearInterval(r.timer);
+  match.recovery = null;
+  r.link?.close();
+}
+function saveInterrupted() {
+  if (!match?.recovery) return;
+  cancelRecovery();
+  g.reason = "Disconnected";
+  persist();
+  leaveMatch();
+  study(g);
+  notice("Game saved. Use Rejoin when both players are online.");
+}
+function restored(r, link, agreed) {
+  if (match?.recovery !== r || r.link !== link || !link.open) return;
+  r.link = null;
+  cancelRecovery();
+  if (agreed.moves.length > g.moves.length) {
+    (g.elapsed ??= []).push(null);
+    match.moveStart = r.start;
+  }
+  g.moves = agreed.moves;
+  g.clock = agreed.clock;
+  g.offered = false;
+  c = position(g);
+  ply = g.moves.length;
+  match.moveStart += Date.now() - r.start;
+  match.lastSeen = lastTick = Date.now();
+  match.expiry = null;
+  match.lost = false;
+  wire(link);
+  match.chat?.resume(link);
+  persist();
+  board();
+  if (!end()) panel();
+  notice("Reconnected · Game resumed");
+}
+function reconnecting(link) {
+  if (
+    !match?.recoverable ||
+    !g.session ||
+    state !== "live" ||
+    !friend ||
+    match.recovery ||
+    blocked.includes(match.name)
+  )
+    return false;
+  const r = (match.recovery = { peer: link.peer, start: Date.now(), next: 0 });
+  conn = null;
+  match.lost = true;
+  match.chat?.suspend();
+  mic.stop();
+  ground.cancelPremove();
+  close();
+  persist();
+  board();
+  panel();
+  function retry() {
+    if (match?.recovery !== r) return;
+    const now = Date.now(),
+      left = Math.ceil((r.start + 25000 - now) / 1000);
+    if (left <= 0 || handle !== g.player || blocked.includes(match.name))
+      return saveInterrupted();
+    const el = $("#recoverySeconds");
+    if (el) el.textContent = left + "s";
+    if (!social || social.destroyed) return;
+    if (social.disconnected) {
+      if (now >= r.next) {
+        r.next = now + 2500;
+        try {
+          social.reconnect();
+        } catch {}
+      }
+      return;
+    }
+    if (g.me !== "w" || !social.open || now < r.next) return;
+    r.next = now + 4500;
+    r.link?.close();
+    const next = (r.link = social.connect(r.peer, { reliable: true }));
+    if (!next) return;
+    next.on("error", () => next.close());
+    next.on("open", () => {
+      if (match?.recovery === r && r.link === next)
+        next.send({ kind: "reconnect", ...snapshotForResume() });
+    });
+    next.once("data", (data) => {
+      if (match?.recovery !== r || r.link !== next) return next.close();
+      if (data?.kind !== "resume-ready") return next.close();
+      const agreed = reconcile(g, data);
+      if (!agreed) return saveInterrupted();
+      next.send({ kind: "resume-ack", session: g.session });
+      restored(r, next, agreed);
+    });
+  }
+  r.timer = setInterval(retry, 500);
+  return true;
+}
+function acceptRecovery(link, d) {
+  if (
+    !match?.recoverable ||
+    g.me !== "b" ||
+    state !== "live" ||
+    d.session !== g.session ||
+    blocked.includes(match.name) ||
+    link.peer !== (match.recovery?.peer || conn?.peer)
+  )
+    return link.close();
+  const agreed = reconcile(g, d);
+  if (!agreed) return link.close();
+  if (!match.recovery) {
+    const old = conn;
+    if (!reconnecting(old)) return link.close();
+    old.close();
+  }
+  const r = match.recovery;
+  r.link?.close();
+  r.link = link;
+  link.on("error", () => link.close());
+  link.once("data", (ack) => {
+    if (ack?.kind === "resume-ack" && ack.session === g.session)
+      restored(r, link, agreed);
+    else link.close();
+  });
+  link.send({ kind: "resume-ready", ...snapshotForResume() });
+}
+
 function wire(link) {
   if (conn) {
     link.close();
@@ -3193,6 +3343,7 @@ function wire(link) {
   });
   link.on("close", () => {
     if (conn !== link) return;
+    if (reconnecting(link)) return;
     closeChat();
     match = null;
     conn = null;
@@ -3442,11 +3593,13 @@ function online() {
     renderPeople();
   });
   social.on("error", () => {
+    if (match?.recovery) return;
     challenge = null;
     socialMessage("Could not connect to player. Reopen Friends to retry.");
   });
   social.on("connection", (link) => {
     link.once("data", (d) => {
+      if (d?.kind === "reconnect") return acceptRecovery(link, d);
       const contact = d?.public
         ? pool.find(
             (x) => eligible(x) && x.peer === link.peer && x.clock === d.time,
@@ -3491,6 +3644,7 @@ function online() {
         shared: true,
         sync: true,
         ranked: true,
+        recoverable: true,
         session,
         rating: rating(d.time),
       });
@@ -3527,6 +3681,7 @@ function matchFriend(link, name, side, t, shared, withCoach, info, restore) {
       info.session.length <= 128,
     session: info.session,
     ranked: info.ranked === true,
+    recoverable: info.recoverable === true,
     opp:
       Number.isInteger(info.rating) && info.rating >= 100 && info.rating <= 4000
         ? info.rating
@@ -3542,6 +3697,7 @@ function closeChat() {
   if (match) match.chat = null;
 }
 function leaveMatch() {
+  cancelRecovery();
   if (!match) return;
   closeChat();
   const old = conn;
@@ -3850,6 +4006,7 @@ function inviteFriend(x, restore) {
       kind: "challenge",
       sync: true,
       ranked: true,
+      recoverable: true,
       rating: rating(t),
       public: !!x.public,
       resume: restore?.session,
@@ -4799,7 +4956,9 @@ setInterval(() => {
   drawQueue();
   if (!match?.sync || state !== "live" || !friend || !conn?.open) return;
   if (Date.now() - match.lastSeen > 18000) {
-    conn.close();
+    const old = conn;
+    reconnecting(old);
+    old.close();
     return;
   }
   conn.send({

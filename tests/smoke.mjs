@@ -284,6 +284,14 @@ try {
     await click(page, "Public matchmaking");
     await click(page, "Join pool");
   }
+  await p.evaluate(() => {
+    const create = RTCPeerConnection.prototype.createDataChannel;
+    RTCPeerConnection.prototype.createDataChannel = function (...args) {
+      const channel = create.apply(this, args);
+      window.testChannel = channel;
+      return channel;
+    };
+  });
   for (const page of [p, q])
     await page.locator("#queueList button").first().waitFor();
   await click(p, "Challenge");
@@ -310,10 +318,51 @@ try {
     await page.waitForTimeout(400);
   }
 
+  await q.evaluate(() => {
+    const open = navigator.mediaDevices.getUserMedia.bind(
+      navigator.mediaDevices,
+    );
+    navigator.mediaDevices.getUserMedia = async (opts) =>
+      (window.testAudio = await open(opts));
+  });
+  await click(q, "Start voice");
+  await click(p, "Join voice");
+  for (const page of [p, q])
+    await page.getByText("Voice connected", { exact: true }).waitFor();
+  await q.fill("#matchText", "draft survives");
+  await p.evaluate(() => window.testChannel.close());
+  await p.waitForSelector("#recoverySeconds");
+  for (const page of [p, q]) await page.waitForSelector("#matchText");
+  if ((await q.inputValue("#matchText")) !== "draft survives")
+    throw Error("Draft lost on reconnect");
+  await q.press("#matchText", "Enter");
+  await p.getByText("draft survives", { exact: false }).waitFor();
+  for (const page of [p, q]) {
+    const snapshot = await page.evaluate(() =>
+      desktop
+        .games()
+        .find((x) => x.result === "*" && x.session && x.moves.length === 2),
+    );
+    if (
+      !snapshot ||
+      snapshot.moves.join(" ") !== "e4 e5" ||
+      !(snapshot.clock.w > 550 && snapshot.clock.b > 550)
+    )
+      throw Error("Recovery state incorrect");
+  }
+  for (const page of [p, q]) {
+    await page.waitForFunction(() =>
+      window.testAudio.getTracks().every((t) => t.readyState === "ended"),
+    );
+    await page.getByRole("button", { name: "Start voice" }).waitFor();
+  }
+  console.log("Automatic reconnection passed");
   await click(p, "Player options");
   await click(p, "Disconnect chat and voice");
   await p.waitForSelector("#matchText", { state: "detached" });
   await p.reload();
+  await q.waitForSelector("#recoverySeconds");
+  await click(q, "Save and disconnect");
   await q.getByRole("button", { name: "Rejoin" }).first().waitFor();
   await click(p, "Friends");
   await p.waitForSelector('#presence:text("Online")');

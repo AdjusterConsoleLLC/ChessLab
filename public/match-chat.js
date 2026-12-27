@@ -179,6 +179,13 @@ export function matchChat(peer, link, opponent, round) {
   draw();
   return {
     box,
+    suspend() {
+      stop(false, "Connection interrupted.");
+    },
+    resume(next) {
+      link = next;
+      draw("Reconnected · Voice is off. Join again when ready.");
+    },
     receive(d) {
       if (closed || d.round !== round) return;
       if (
