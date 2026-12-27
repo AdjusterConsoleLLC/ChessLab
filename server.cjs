@@ -134,8 +134,10 @@ module.exports = (components, secret, openBrowser) => {
     )
       return res.sendStatus(400);
     res.locals.speech = { text, voice, speed };
-    if (typeof text !== "string" || !text.trim() || text.length > 1200)
+    if (typeof text !== "string" || !text.trim() || text.length > 2200)
       return res.sendStatus(400);
+    if (!components.installed("voice"))
+      return require("./windows-voice.cjs")(res, text, speed);
     if (requests.length >= 5) return res.sendStatus(429);
     requests.push(res);
     if (requests.length === 1) speakNext();

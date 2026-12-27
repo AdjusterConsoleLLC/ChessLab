@@ -134,6 +134,43 @@ try {
   await q.getByRole("button", { name: "Start voice" }).waitFor();
   await click(q, "Resign");
   await p.waitForSelector('.sharedReview[data-ply="1"]');
+  const speech = [0, 0];
+  [p, q].forEach((page, i) =>
+    page.on("response", (req) => {
+      if (req.ok() && req.url().endsWith("/api/speech")) speech[i]++;
+    }),
+  );
+  for (const player of [q, p]) {
+    await player.fill(
+      "#jointQuestion",
+      player === q
+        ? "Why was the last move played?"
+        : "What are the alternatives?",
+    );
+    await player.press("#jointQuestion", "Enter");
+    for (const other of [p, q])
+      await other
+        .locator(".coachThread article")
+        .last()
+        .getByRole("button", { name: "Replay" })
+        .waitFor({ timeout: 55000 });
+  }
+  for (const page of [p, q])
+    await page
+      .locator(".coachThread article:nth-child(2) button")
+      .first()
+      .waitFor();
+  const answers = (page) =>
+    page.locator(".coachThread article p").allTextContents();
+  if (JSON.stringify(await answers(p)) !== JSON.stringify(await answers(q)))
+    throw Error("Coach replies differ");
+  await p.locator(".coachThread article").last().getByText("Show line").click();
+  await q.waitForSelector("svg.cg-shapes line,svg.cg-shapes polyline", {
+    state: "attached",
+  });
+  await p.waitForTimeout(2200);
+  if (speech.some((n) => n === 0)) throw Error("No audio request");
+  console.log("Shared coach both players passed", speech);
   const rb = await p.locator("cg-board").boundingBox();
   await p.mouse.move(rb.x + (rb.width * 1.5) / 8, rb.y + (rb.height * 7.5) / 8);
   await p.mouse.down({ button: "right" });

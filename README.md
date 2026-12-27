@@ -28,6 +28,10 @@ During a friend match, type in Game chat and press Enter or Send. Start voice in
 
 After a completed game, both players enter shared review with text and voice still available. White starts in control. The controller can navigate moves, play variations, and draw arrows and squares. Use Request control or Pass control to switch. Engine settings, notes and board orientation stay personal. Leave review disconnects chat and lets you analyze independently. Choose Rematch from the review screen while both players are still connected. Acceptance starts a fresh game with reversed colors and the original time control. Leaving the review ends the rematch opportunity.
 
+## Shared coach
+
+Both players can type questions or enable Hands-free to ask by voice in a shared review. Each question uses the position where it was asked. The asking player’s Stockfish and optional local model generate one reply for both players. Use Replay or mute audio independently. The controller can illustrate the line on both boards. Coach conversations are shared with the opponent and discarded when the review ends.
+
 ## Release updates
 
 On 1.1.0, open Updates, enter `AdjusterConsoleLLC/ChessLab`, enable automatic downloads and select Save. Close the app once the update is ready. Users of 1.0.0 need to run the latest installer once. Later releases use this repository automatically unless you disable downloads.

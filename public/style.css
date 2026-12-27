@@ -930,3 +930,11 @@ button.bookControl:hover {
 .matchChat form button.primary {width:auto;flex:0 0 auto;min-width:68px}
 
 .sharedReview {display:grid;gap:7px;font-size:14px;background:var(--bg);padding:12px;border-radius:12px}.sharedReview strong{color:var(--green)}
+
+.jointCoach{display:grid;gap:8px;background:var(--bg);padding:12px;border-radius:12px}
+.jointCoach .coachThread{overflow:auto;max-height:200px;overflow-wrap:anywhere;font-size:14px;white-space:pre-line}
+.jointCoach article{padding:9px 0;border-top:1px solid var(--line)}
+.jointCoach article strong{color:var(--green)}
+.jointCoach article button{margin-right:6px}
+.jointCoach input{min-width:0;flex:1}
+.jointCoach form button.primary{width:auto;flex:none}
