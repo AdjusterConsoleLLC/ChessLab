@@ -1,3 +1,4 @@
+import { voiceRelay } from "./arena.js";
 export function matchChat(peer, link, opponent, round) {
   const box = document.createElement("section");
   box.className = "matchChat";
@@ -123,6 +124,14 @@ export function matchChat(peer, link, opponent, round) {
     }, 20000);
   }
   function dial() {
+    if (link.relay) {
+      if (local && remote && !call) {
+        call = voiceRelay(local, link);
+        connected = true;
+        draw();
+      }
+      return;
+    }
     if (local && remote && !call && peer.id < link.peer) {
       try {
         attach(
@@ -188,6 +197,7 @@ export function matchChat(peer, link, opponent, round) {
     },
     receive(d) {
       if (closed || d.round !== round) return;
+      if (link.relay && d.audio && local && remote) call?.play?.(d.audio);
       if (
         typeof d.message === "string" &&
         d.message.length <= 400 &&

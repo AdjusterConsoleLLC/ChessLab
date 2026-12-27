@@ -22,7 +22,7 @@ function run() {
   fs.mkdirSync(dir, { recursive: true });
   const hash = check();
   fs.writeFileSync(dir + "/passed", "");
-  const previous = process.env.CHESSLAB_PREVIOUS || "1.8.0";
+  const previous = process.env.CHESSLAB_PREVIOUS || "1.9.0";
   if (!/^\d+\.\d+\.\d+$/.test(previous) || previous === version)
     throw Error("Choose a previous release");
   for (const v of [previous, version]) {
@@ -42,6 +42,8 @@ function run() {
     "phase1",
     "academy",
     "academy-ui",
+    "arena",
+    "arena-ui",
     "advice",
     "insights",
     "coaching",

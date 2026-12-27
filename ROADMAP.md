@@ -35,7 +35,7 @@ Implemented for 1.9.0. The academy adds weekly timed sessions, tactical diagnosi
 
 ### 2.0 · Competitive multiplayer
 
-Next proposed priorities are authoritative rated play, relay connectivity and fair-play appeals. Complete both before expanding rated competition. Move them ahead of training if public match volume or unresolved disputes increase substantially.
+Ranks 10–13 implemented in 2.0.0 as an opt-in Arena. Monitor relay consumption, unresolved games and tournament feedback before expanding capacity. The next priorities are accessible play, shared study rooms and additional platforms.
 
 | Rank | Priority | Initiative | Effort | Acceptance criteria |
 |---|---|---|---|---|

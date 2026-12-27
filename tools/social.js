@@ -158,6 +158,11 @@ export function connect(config, local, notify, error) {
   };
   return {
     ...standings(db, () => me),
+    async arenaCredentials() {
+      const u = auth.currentUser;
+      if (!u) throw Error("Sign in first");
+      return { uid: u.uid, token: await u.getIdToken(true) };
+    },
     library(uid, receive, failed) {
       if (!me || auth.currentUser?.uid !== uid) throw Error("Sign in again");
       const home = collection(db, "cl_library", uid, "records");

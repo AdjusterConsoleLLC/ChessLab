@@ -1,3 +1,4 @@
+import { connectArena } from "./arena.js";
 import {
   key as positionKey,
   diagnose,
@@ -631,6 +632,8 @@ function navigate(n) {
   )
     return;
   pauseAcademy();
+  if (state === "live" && match?.arena && !arena?.ready)
+    return notice("Reconnect before resigning.");
   if (state === "live" && friend) resign();
   else if (state === "live") persist();
   leaveMatch();
@@ -676,6 +679,7 @@ function board() {
     enabled =
       !paused &&
       !match?.recovery &&
+      !(match?.arena && arenaPending) &&
       !following() &&
       !(live ? terminal() : c.isGameOver()) &&
       (live || state === "study" || state === "drill" || state === "tree");
@@ -888,7 +892,9 @@ function chooseBot() {
   );
 }
 function recoveryPanel() {
-  const x = games.find((x) => x.result === "*" && (x.session || x.bot != null));
+  const x = games.find(
+    (x) => x.result === "*" && (x.arenaId || x.session || x.bot != null),
+  );
   if (!x) return "";
   return row(
     "<small>Saved · " +
@@ -897,7 +903,7 @@ function recoveryPanel() {
       x.moves.length +
       " plies</small>" +
       sp +
-      (x.session
+      (x.session || x.arenaId
         ? resumeButton(x)
         : btn("Resume", () => {
             friend = false;
@@ -915,7 +921,13 @@ function setup() {
       render();
     }) +
     (friend
-      ? "<h2>Private match</h2><p class=muted>Invite a friend to play directly. Keep this window open while they connect.</p>"
+      ? btn(
+          "Arena · rated games and clubs",
+          () => arenaMenu("Play"),
+          "trophy",
+          "primary",
+        ) +
+        "<h2>Private match</h2><p class=muted>Direct matches are casual. Use Arena for rated play and relay privacy.</p>"
       : "<div class=hero>" +
         robot() +
         "<div><h2>" +
@@ -1171,6 +1183,16 @@ function move(from, to, promotion) {
       return;
     }
     if (state !== "live") return;
+    if (match?.arena) {
+      c.undo();
+      if (arenaPending || !arena?.ready) {
+        board();
+        return;
+      }
+      arenaPending = !!arenaAction("move", { san: m.san });
+      board();
+      return;
+    }
     if (friend)
       conn.send({
         move: m.san,
@@ -1237,6 +1259,10 @@ function finish(reason, winner) {
   notice(reason + " · " + g.result);
 }
 function resign() {
+  if (match?.arena) {
+    arenaAction("resign");
+    return;
+  }
   if (friend) conn?.send({ resign: true });
   finish("Resignation", other(g.me));
 }
@@ -1245,6 +1271,16 @@ setInterval(() => {
     dt = (now - lastTick) / 1000;
   lastTick = now;
   if (state !== "live" || paused || match?.recovery || !seconds(g.time)) return;
+  if (match?.arena) {
+    const side = c.turn();
+    g.clock[side] = Math.max(
+      0,
+      g.clock[side] - (performance.now() - arenaClock) / 1000,
+    );
+    arenaClock = performance.now();
+    clocks();
+    return;
+  }
   if (friend && match?.sync && now - match.lastSeen > 8000) {
     if (!match.lost) {
       match.lost = true;
@@ -1427,10 +1463,22 @@ function livePanel() {
     ) +
     "<small>" +
     esc(g.practiceName || opening(g.moves)) +
+    (match?.arena
+      ? "<br><span id=relayStatus>" +
+        esc(arenaInfo) +
+        "</span> · " +
+        (g.ranked ? "Server rated" : "Casual") +
+        (g.arenaOffer && g.arenaOffer !== g.me
+          ? btn("Accept draw", () => arenaAction("agree"), "", "tiny")
+          : g.arenaOffer
+            ? " · Draw offered"
+            : "")
+      : "") +
     "</small>" +
     (botMatch() && cfg.liveCoach ? "" : notation()) +
     (claimable() && c.turn() === g.me
       ? btn("Claim draw", () => {
+          if (match?.arena) return arenaAction("claim");
           if (friend) conn.send({ claim: true });
           finish("Draw claimed");
         })
@@ -1440,6 +1488,7 @@ function livePanel() {
           btn(
             "Offer draw",
             () => {
+              if (match?.arena) return arenaAction("offer");
               g.offered = true;
               conn.send({ draw: true });
               notice("Draw offered");
@@ -6130,6 +6179,9 @@ function updatePeople(id, name, users) {
     notice("Friend requests from " + received);
   lastNotice = received;
   if (changed) {
+    stopArena();
+    if (handle && cfg.arenaEnabled)
+      startArena().catch((e) => notice(e.message));
     social?.destroy();
     social = null;
     challenge = null;
@@ -6140,6 +6192,7 @@ function updatePeople(id, name, users) {
     if (handle) {
       unwatchBlocks = cloud.blocks((list) => {
         blocked = list;
+        if (arena?.ready) action("blocks", { names: blocked });
         renderPeople();
       });
       online();
@@ -6161,6 +6214,7 @@ function pulse(force = false) {
   }
 }
 function online() {
+  if (cfg.relayOnly) return;
   if (social && !social.destroyed) {
     if (social.disconnected) social.reconnect();
     return;
@@ -6173,7 +6227,10 @@ function online() {
   social.on("error", () => {
     if (match?.recovery) return;
     challenge = null;
-    socialMessage("Could not connect to player. Reopen Friends to retry.");
+    if (handle && state !== "live")
+      socialMessage(
+        "Direct connection unavailable. Open Arena to play through the relay.",
+      );
   });
   social.on("connection", (link) => {
     link.once("data", (d) => {
@@ -6186,6 +6243,7 @@ function online() {
       const restore =
         d?.resume && contact ? restoreGame(d, contact.name) : null;
       if (
+        cfg.relayOnly ||
         !contact ||
         blocked.includes(contact.name) ||
         (d?.resume && !restore) ||
@@ -6209,7 +6267,7 @@ function online() {
             d.time +
             " · You play " +
             color(d.side) +
-            (d.ranked && (!restore || restore.ranked)
+            (desktop.emulator && d.ranked && (!restore || restore.ranked)
               ? ". Rated game. Your username, rating and games count appear on the global leaderboard. Accept?"
               : ". Accept?"),
         )
@@ -6221,7 +6279,7 @@ function online() {
         withCoach: true,
         shared: true,
         sync: true,
-        ranked: true,
+        ranked: desktop.emulator,
         recoverable: true,
         session,
         rating: rating(d.time),
@@ -6258,7 +6316,7 @@ function matchFriend(link, name, side, t, shared, withCoach, info, restore) {
       typeof info.session === "string" &&
       info.session.length <= 128,
     session: info.session,
-    ranked: info.ranked === true,
+    ranked: desktop.emulator && info.ranked === true,
     recoverable: info.recoverable === true,
     opp:
       Number.isInteger(info.rating) && info.rating >= 100 && info.rating <= 4000
@@ -6465,6 +6523,18 @@ function receiveReview(d) {
 }
 
 function rematchPanel() {
+  if (match?.arena && canReplay())
+    return row(
+      btn(
+        "Rematch",
+        () => {
+          arenaChallenge(match.name, g.ranked, g.arenaId);
+          arenaMenu("Play");
+        },
+        "repeat",
+        "tiny",
+      ) + btn("Arena", () => arenaMenu("Play"), "trophy", "tiny"),
+    );
   if (!canReplay()) return "";
   if (match.sent)
     return (
@@ -6567,6 +6637,10 @@ function newRound(side, restore) {
   begin(x);
 }
 function inviteFriend(x, restore) {
+  if (cfg.relayOnly) {
+    arenaMenu("Play");
+    return;
+  }
   if (
     !social?.open ||
     challenge ||
@@ -6584,7 +6658,7 @@ function inviteFriend(x, restore) {
     link.send({
       kind: "challenge",
       sync: true,
-      ranked: true,
+      ranked: desktop.emulator,
       recoverable: true,
       rating: rating(t),
       public: !!x.public,
@@ -6626,14 +6700,27 @@ function inviteFriend(x, restore) {
     if (challenge === link) {
       challenge = null;
       link.close();
-      socialMessage("Challenge expired");
+      if (
+        !restore &&
+        confirm(
+          "Direct connection unavailable. Challenge through the Arena relay instead?",
+        )
+      ) {
+        arenaMenu("Play");
+        const input = $("#arenaOpponent");
+        if (input) input.value = x.name;
+      } else socialMessage("Challenge expired");
     }
   }, 60000);
 }
 function renderPeople() {
   const box = $("#socialList");
   if (!box || !dialog.open) return;
-  $("#presence").textContent = social?.open ? "Online" : "Connecting…";
+  $("#presence").textContent = cfg.relayOnly
+    ? "Relay only · use Arena"
+    : social?.open
+      ? "Online"
+      : "Connecting…";
   const key = JSON.stringify(
     people.map((x) => [
       blocked.includes(x.name),
@@ -6858,6 +6945,726 @@ function noteHistory() {
   );
 }
 
+let arena,
+  arenaData,
+  arenaHandle,
+  arenaTab = "Play",
+  arenaSelected,
+  arenaPending = false,
+  arenaInfo = "Connecting…",
+  arenaJoin = false,
+  arenaClock = 0,
+  arenaTraffic,
+  arenaRank = [];
+const arenaVersion = () => (desktop.emulator ? "ws://127.0.0.1:18787" : null);
+async function startArena() {
+  if (!account || !handle) return;
+  const who = handle;
+  if (arena && arenaHandle === who) return;
+  const url =
+    arenaVersion() || (await (await fetch("arena-config.json")).json()).url;
+  if (who !== handle || (arena && arenaHandle === who)) return;
+  if (!url) {
+    arenaInfo = "Competitive service not configured";
+    return;
+  }
+  arenaHandle = who;
+  arena = connectArena({
+    url,
+    credentials: () => cloud.arenaCredentials(),
+    blocks: () => blocked,
+    notice,
+    status: (msg, usage) => {
+      arenaInfo = msg;
+      if (usage) arenaTraffic = usage;
+      if ($("#arenaInfo")) $("#arenaInfo").textContent = msg;
+      if ($("#relayStatus")) $("#relayStatus").textContent = msg;
+    },
+    ladder: (d) => {
+      arenaRank = d.rows;
+      arenaRank.pool = d.pool;
+      if (dialog.open && $("#arenaDesk")) arenaMenu();
+    },
+    offline: (name) => {
+      if (!match?.arena || (name && name !== match.name)) return;
+      match.chat?.suspend();
+      if (!name) {
+        arenaPending = true;
+        board();
+      }
+      notice(
+        "Relay interrupted. Clock continues. Rejoin voice after reconnecting.",
+      );
+    },
+    relay: (id, d) => {
+      if (match?.arena !== id) return;
+      if (d.review) receiveReview(d);
+      else match.chat?.receive(d);
+    },
+    state: (d, first) => {
+      if (handle !== who) return;
+      if (first && arenaTab === "Ratings")
+        action("ladder", { pool: poolName(time()) });
+      const prev = arenaData;
+      arenaData = d;
+      arenaTraffic = d.traffic;
+      const live = d.games.find((x) => x.state === "live");
+      if (
+        live &&
+        match?.arena !== live.id &&
+        (arenaJoin || cfg.arenaCurrent === live.id) &&
+        state !== "live"
+      ) {
+        arenaJoin = false;
+        enterArena(live);
+      } else if (match?.arena) {
+        const x = d.games.find((x) => x.id === match.arena);
+        if (x && state === "live") {
+          if (first) match.chat?.resume(conn);
+          applyArena(x);
+        }
+      } else if (
+        live &&
+        !prev?.games.some((x) => x.id === live.id && x.state === "live")
+      )
+        notice("Arena game in progress · open Friends → Arena to rejoin");
+      if (
+        d.games.some(
+          (x) =>
+            x.inviter !== who &&
+            x.state === "waiting" &&
+            !prev?.games.some((y) => y.id === x.id),
+        )
+      )
+        notice("New challenge · Friends → Arena");
+      for (const x of d.games.filter((x) => x.state === "done")) {
+        const stored = games.find(
+          (y) => y.arenaId === x.id && y.player === who && y.result === "*",
+        );
+        if (!stored || (stored === g && state === "live")) continue;
+        Object.assign(stored, {
+          result: ["0-1", "1/2-1/2", "1-0"][x.score],
+          reason: x.reason,
+          moves: x.moves,
+          elapsed: x.elapsed,
+          clock: x.clock,
+          finished: true,
+          confirmed: !!x.after,
+          ratingAfter: x.after?.[stored.me === "w" ? 0 : 1],
+        });
+        persist(stored);
+        queueReviews([stored], true);
+        if (cfg.arenaCurrent === x.id) {
+          delete cfg.arenaCurrent;
+          saveLocal();
+        }
+      }
+      if (
+        dialog.open &&
+        $("#arenaDesk") &&
+        !["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)
+      )
+        arenaMenu();
+    },
+  });
+}
+function stopArena() {
+  arena?.close();
+  arena = null;
+  arenaData = null;
+  arenaHandle = null;
+  arenaRank = [];
+  arenaJoin = false;
+  arenaPending = false;
+}
+function action(op, data = {}) {
+  if (!arena?.ready) {
+    stopArena();
+    startArena();
+    return notice("Reconnect first, then try again.");
+  }
+  if (["accept", "queue", "ready"].includes(op)) arenaJoin = true;
+  if (["leaveQueue", "decline"].includes(op)) arenaJoin = false;
+  return arena.send(op, data);
+}
+function arenaAction(op, extra = {}) {
+  return action(op, { id: g.arenaId, ply: g.moves.length, ...extra });
+}
+function enterArena(x) {
+  if (state === "live" || !handle) return;
+  close();
+  navigate("Play");
+  quitQueue();
+  const side = x.w === handle ? "w" : "b",
+    opponent = side === "w" ? x.b : x.w;
+  const prior = games.find((y) => y.arenaId === x.id && y.player === handle);
+  const play = prior || game(start, [], side);
+  Object.assign(play, {
+    white: x.w,
+    black: x.b,
+    me: side,
+    player: handle,
+    opponent,
+    arenaId: x.id,
+    bot: null,
+    base: 0,
+    pool: x.pool,
+    time: x.time,
+    ranked: x.rated,
+    ratingBefore: x.ratings[side === "w" ? 0 : 1],
+    opponentRating: x.ratings[side === "w" ? 1 : 0],
+    date: x.started,
+    moves: [...x.moves],
+    elapsed: x.elapsed,
+    clock: { ...x.clock },
+    result: "*",
+    reason: "",
+  });
+  cfg.arenaCurrent = x.id;
+  saveLocal();
+  friend = true;
+  branch = false;
+  paused = false;
+  arenaPending = false;
+  const link = (conn = {
+    relay: true,
+    get open() {
+      return !!arena?.ready;
+    },
+    send: (payload) =>
+      arena?.send("relay", { id: x.id, payload: { round: 1, ...payload } }),
+    close: () => {},
+  });
+  match = {
+    arena: x.id,
+    shared: true,
+    withCoach: true,
+    round: 1,
+    game: play,
+    time: x.time,
+    name: opponent,
+    inControl: side === "w",
+  };
+  if (
+    cfg.chatPolicy !== "Off" &&
+    (cfg.chatPolicy !== "Friends only" ||
+      people.some((p) => p.name === opponent && p.relation === "friend")) &&
+    !blocked.includes(opponent)
+  )
+    match.chat = matchChat({ on() {}, off() {} }, link, opponent, 1);
+  g = play;
+  state = "live";
+  view = "Play";
+  ori = color(side);
+  c = position(g);
+  ply = x.moves.length;
+  lastTick = Date.now();
+  render();
+  applyArena(x, true);
+}
+function applyArena(x, initial = false) {
+  const changed =
+    initial ||
+    g.moves.length !== x.moves.length ||
+    arenaPending ||
+    g.arenaOffer !== x.offer;
+  arenaPending = false;
+  g.clock = { ...x.clock };
+  arenaClock = performance.now();
+  if (x.state === "live" && seconds(x.time)) {
+    const turn = x.moves.length % 2 ? "b" : "w";
+    g.clock[turn] = Math.max(
+      0,
+      g.clock[turn] - Math.max(0, arenaData.now - x.at) / 1000,
+    );
+  }
+  if (!changed && x.state !== "done") return;
+  const newer = x.moves.length > g.moves.length;
+  g.moves = [...x.moves];
+  g.elapsed = [...x.elapsed];
+  g.arenaOffer = x.offer;
+  c = position(g);
+  ply = g.moves.length;
+  lastTick = Date.now();
+  if (newer) sound();
+  if (x.state === "done") {
+    delete cfg.arenaCurrent;
+    saveLocal();
+    g.confirmed = !!x.after;
+    g.finished = true;
+    g.ratingAfter = x.after?.[g.me === "w" ? 0 : 1];
+    finish(x.reason, x.score === 1 ? null : x.score === 2 ? "w" : "b");
+    return;
+  }
+  persist();
+  board();
+  panel();
+  if (c.turn() === g.me) ground.playPremove();
+}
+function arenaChallenge(target, rated = true, rematch) {
+  if (blocked.includes(target)) return notice("This player is blocked.");
+  if (
+    action("invite", {
+      target,
+      time: rematch ? g.time : time(),
+      rated,
+      rematch,
+    })
+  ) {
+    arenaJoin = true;
+    notice("Invitation sent to " + target);
+  }
+}
+function arenaButton(label, fn) {
+  return btn(label, fn, "", "tiny");
+}
+function arenaReport(id) {
+  modal(
+    "Private report",
+    "<p>Attach the server move list, timings, players, clock and result for human review. No chat or audio is attached. Evidence expires 30 days after the last case action.</p><textarea maxlength=400 id=caseNote placeholder='What happened?'></textarea>" +
+      btn(
+        "Submit report",
+        () => {
+          const note = $("#caseNote").value.trim();
+          if (!note) return notice("Enter a reason first.");
+          if (action("report", { id, note })) close();
+        },
+        "flag",
+        "primary",
+      ),
+  );
+}
+function casesUI(d) {
+  return (
+    "<small>Cases and attached evidence expire 30 days after the last case action. Only a human reviewer can restrict rated play. One appeal is available per decision.</small>" +
+    (d.cases
+      .map((t) => {
+        const appeal = t.canAppeal && !t.appeal && t.state === "Decided";
+        const inspect = t.evidence
+          ? "<p>" +
+            esc(t.by + " reported " + t.target + " · " + t.note) +
+            "</p><details><summary>Server evidence</summary><p>" +
+            esc(
+              t.evidence.time +
+                " · " +
+                t.evidence.reason +
+                " · " +
+                t.evidence.w +
+                " vs " +
+                t.evidence.b,
+            ) +
+            "</p><small>" +
+            esc(
+              t.evidence.moves
+                .map(
+                  (s, i) => s + " (" + t.evidence.elapsed[i].toFixed(1) + "s)",
+                )
+                .join(" "),
+            ) +
+            "</small></details>" +
+            (t.appeal ? "<p>Appeal · " + esc(t.appeal) + "</p>" : "")
+          : "";
+        return (
+          '<section class="card stack"><b>' +
+          esc(t.state + " · " + t.game.slice(0, 8)) +
+          "</b>" +
+          inspect +
+          (t.decision
+            ? "<small>" +
+              esc(t.decision) +
+              " · " +
+              t.days +
+              " days restricted</small>"
+            : "") +
+          (appeal
+            ? arenaButton("Appeal", () => {
+                const note = windowPrompt("Explain your appeal", (value) =>
+                  action("appeal", { id: t.id, note: value }),
+                );
+              })
+            : "") +
+          (d.reviewer &&
+          ["Open", "Appealed"].includes(t.state) &&
+          ![t.by, t.target].includes(handle)
+            ? row(
+                [0, 1, 7]
+                  .map((days) =>
+                    arenaButton(days ? "Restrict " + days + "d" : "Clear", () =>
+                      windowPrompt("Decision and reason", (note) =>
+                        action("decide", { id: t.id, days, note }),
+                      ),
+                    ),
+                  )
+                  .join(""),
+                "wrap",
+              )
+            : "") +
+          "</section>"
+        );
+      })
+      .join("") || "<p>No active cases.</p>")
+  );
+}
+function windowPrompt(title, ok) {
+  modal(
+    title,
+    field("arenaValue", "", "Enter details") +
+      btn(
+        "Confirm",
+        () => {
+          const value = $("#arenaValue").value.trim();
+          if (!value) return notice("Enter details first.");
+          ok(value);
+          arenaMenu();
+        },
+        "check",
+        "primary",
+      ),
+  );
+}
+function clubsUI(d) {
+  return (
+    arenaButton("Create club", () =>
+      windowPrompt("Club name", (name) => action("club", { name })),
+    ) +
+    d.clubs
+      .map(
+        (c) =>
+          '<section class="card stack"><b>' +
+          esc(c.name) +
+          "</b><small>Organizer · " +
+          esc(c.owner) +
+          "</small>" +
+          (!c.members
+            ? row(
+                arenaButton("Join club", () => action("join", { id: c.id })) +
+                  arenaButton("Decline", () =>
+                    action("declineClub", { id: c.id }),
+                  ),
+              )
+            : "<small>" +
+              esc(c.members.join(", ")) +
+              "</small>" +
+              (c.owner === handle
+                ? row(
+                    arenaButton("Invite member", () =>
+                      windowPrompt("Invite by username", (name) =>
+                        action("clubInvite", {
+                          id: c.id,
+                          target: name.toLowerCase(),
+                        }),
+                      ),
+                    ) +
+                      (c.members.length > 1
+                        ? ["Round robin", "Swiss"]
+                            .map((label) =>
+                              arenaButton(label, () =>
+                                windowPrompt(
+                                  "Tournament name · " + esc(time()),
+                                  (name) =>
+                                    action("event", {
+                                      id: c.id,
+                                      time: time(),
+                                      name,
+                                      swiss: label === "Swiss",
+                                    }),
+                                ),
+                              ),
+                            )
+                            .join("")
+                        : ""),
+                    "wrap",
+                  )
+                : "") +
+              d.events
+                .filter((e) => e.club === c.id)
+                .map((e) =>
+                  btn(
+                    esc(e.name),
+                    () => {
+                      arenaSelected = e.id;
+                      arenaTab = "Event";
+                      arenaMenu();
+                    },
+                    "trophy",
+                    "tiny",
+                  ),
+                )
+                .join("")) +
+          "</section>",
+      )
+      .join("")
+  );
+}
+function eventUI(e) {
+  if (!e) return "Choose a tournament in Clubs.";
+  return (
+    "<h3>" +
+    esc(e.name) +
+    " · " +
+    esc(e.time) +
+    "</h3><small>Unrated · points, Sonneborn–Berger, then wins. " +
+    (e.swiss
+      ? "Swiss · one point for a bye · " + e.maxRounds + " rounds."
+      : "Round robin · zero points for byes.") +
+    " Both players must ready within two minutes.</small>" +
+    e.standings
+      .map((r, i) =>
+        row(
+          "<b>" +
+            (i + 1) +
+            ". " +
+            esc(r.name) +
+            (e.withdrawn.includes(r.name) ? " · out" : "") +
+            "</b>" +
+            sp +
+            "<small>" +
+            r.points +
+            " pts · SB " +
+            r.tie +
+            " · " +
+            r.wins +
+            " wins</small>",
+        ),
+      )
+      .join("") +
+    (e.swiss && e.owner === handle && e.pairs.at(-1).round < e.maxRounds
+      ? arenaButton("Pair next round", () => action("next", { id: e.id }))
+      : "") +
+    (e.withdrawn.includes(handle)
+      ? ""
+      : arenaButton("Withdraw", () => {
+          if (confirm("Forfeit all remaining games?"))
+            action("withdraw", { id: e.id });
+        })) +
+    e.pairs
+      .map((p, index) => {
+        const mine = [p.w, p.b].includes(handle);
+        const data = { id: e.id, index };
+        return (
+          '<div class="card stack"><b>' +
+          esc("R" + p.round + " · " + (p.w || "Bye") + " – " + (p.b || "Bye")) +
+          "</b>" +
+          (p.dispute
+            ? "<small>Disputed · " +
+              esc(p.dispute) +
+              "</small>" +
+              (handle === e.owner
+                ? row(
+                    ["Black wins", "Draw", "White wins"]
+                      .map((label, score) =>
+                        arenaButton(label, () =>
+                          action("resolve", { ...data, score }),
+                        ),
+                      )
+                      .join(""),
+                    "wrap",
+                  )
+                : "")
+            : p.result === "bye"
+              ? "Bye"
+              : p.result === ""
+                ? p.game
+                  ? "Playing"
+                  : mine
+                    ? arenaButton(
+                        p.ready === handle ? "Ready · renew" : "Ready to play",
+                        () => action("ready", data),
+                      )
+                    : "Scheduled"
+                : "<small>" +
+                  ["0–1", "½–½", "1–0"][p.result] +
+                  "</small>" +
+                  (mine
+                    ? arenaButton("Dispute", () =>
+                        windowPrompt("Reason for dispute", (note) =>
+                          action("dispute", { ...data, note }),
+                        ),
+                      )
+                    : "")) +
+          "</div>"
+        );
+      })
+      .join("")
+  );
+}
+function arenaMenu(tab) {
+  if (!handle) return friends();
+  if (tab) arenaTab = tab;
+  if (tab === "Ratings" && arena?.ready)
+    action("ladder", { pool: poolName(time()) });
+  if (!arena) {
+    cfg.arenaEnabled = true;
+    saveLocal();
+    startArena().catch((e) => notice(e.message));
+  }
+  const d = arenaData,
+    t = arenaTraffic;
+  let body = "";
+  if (!arena?.ready || !d)
+    body = arenaButton("Reconnect", () => {
+      stopArena();
+      arenaMenu();
+    });
+  else if (arenaTab === "Cases") body = casesUI(d);
+  else if (arenaTab === "Clubs") body = clubsUI(d);
+  else if (arenaTab === "Event")
+    body = eventUI(d.events.find((e) => e.id === arenaSelected));
+  else if (arenaTab === "Ratings") {
+    body =
+      "<b>Your Arena rating · " +
+      d.me.ratings[arenaRank.pool || poolName(time())].rating +
+      "</b>" +
+      row(
+        select(
+          ["Bullet", "Blitz", "Rapid", "Classical", "Daily", "Unlimited"],
+          arenaRank.pool || poolName(time()),
+          (p) => {
+            arenaRank.pool = p;
+            action("ladder", { pool: p });
+          },
+        ) +
+          arenaButton("Refresh", () =>
+            action("ladder", { pool: arenaRank.pool || poolName(time()) }),
+          ),
+      ) +
+      "<small>Server standings · top 100 activated accounts. Starting ratings come from your Firebase standings on first connection.</small>" +
+      arenaRank
+        .map((r, i) =>
+          row(
+            "<b>" +
+              (i + 1) +
+              ". " +
+              esc(r.name) +
+              "</b>" +
+              sp +
+              r.rating +
+              " · " +
+              r.games +
+              " games",
+          ),
+        )
+        .join("");
+  } else {
+    const matches = d.games.filter(
+      (x) => !blocked.includes(x.w) && !blocked.includes(x.b),
+    );
+    const live = d.games.find((x) => x.state === "live");
+    body =
+      "<small>All Arena games use the relay. Server clocks keep running across disconnects. Ratings count after two plies. Games are kept for 30 days.</small>" +
+      (d.me.until > Date.now()
+        ? "<b>Rated play restricted until " +
+          esc(new Date(d.me.until).toLocaleString()) +
+          "</b>"
+        : "") +
+      (live
+        ? btn("Rejoin game", () => enterArena(live), "play", "primary")
+        : field("arenaOpponent", "", "Exact username") +
+          row(
+            btn(
+              "Rated challenge",
+              () =>
+                arenaChallenge($("#arenaOpponent").value.trim().toLowerCase()),
+              "swords",
+              "primary",
+            ) +
+              arenaButton("Casual challenge", () =>
+                arenaChallenge(
+                  $("#arenaOpponent").value.trim().toLowerCase(),
+                  false,
+                ),
+              ),
+            "wrap",
+          ) +
+          btn(
+            d.queue ? "Leave rated queue" : "Find rated game · " + esc(time()),
+            () =>
+              d.queue
+                ? action("leaveQueue")
+                : action("queue", { time: time() }),
+            "search",
+            "tiny",
+          )) +
+      matches
+        .filter((x) => x.state !== "live")
+        .map(
+          (x) =>
+            '<section class="card stack"><b>' +
+            esc(x.w + " vs " + x.b + " · " + x.time) +
+            "</b><small>" +
+            esc(
+              (x.rated ? "Rated" : "Casual") + " · " + (x.reason || "Pending"),
+            ) +
+            "</small>" +
+            (x.state === "waiting"
+              ? row(
+                  (x.inviter !== handle
+                    ? arenaButton("Accept game", () =>
+                        action("accept", { id: x.id }),
+                      )
+                    : "") +
+                    arenaButton(
+                      x.inviter !== handle ? "Decline" : "Cancel invite",
+                      () => action("decline", { id: x.id }),
+                    ),
+                )
+              : row(
+                  arenaButton("Review game", () => enterArena(x)) +
+                    arenaButton("Report game", () => arenaReport(x.id)),
+                )) +
+            "</section>",
+        )
+        .join("");
+  }
+  const alert = t && (t.packets >= 240000 || t.bytes >= 400000000);
+  modal(
+    "Arena · " + esc(handle),
+    '<div id=arenaDesk class="stack">' +
+      row(
+        "<small id=arenaInfo>" +
+          esc(arenaInfo) +
+          "</small>" +
+          sp +
+          arenaButton(
+            cfg.relayOnly ? "Relay only on" : "Relay only off",
+            () => {
+              if (state === "live") return notice("Finish the game first.");
+              cfg.relayOnly = !cfg.relayOnly;
+              saveLocal();
+              if (cfg.relayOnly) {
+                quitQueue();
+                challenge?.close();
+                challenge = null;
+                social?.destroy();
+                social = null;
+              } else online();
+              arenaMenu();
+            },
+          ),
+      ) +
+      (t
+        ? "<small>" +
+          (alert ? "Relay budget alert · " : "") +
+          "Daily chat relay · " +
+          (t.bytes / 1000000).toFixed(2) +
+          " / 500 MB · " +
+          t.packets +
+          " / 300,000 packets</small>"
+        : "") +
+      tabs(["Play", "Clubs", "Ratings", "Cases"], arenaTab, (v) => {
+        arenaTab = v;
+        if (v === "Ratings") {
+          arenaRank = [];
+          action("ladder", { pool: poolName(time()) });
+        }
+        arenaMenu();
+      }) +
+      '<div class="stack scroll" style="max-height:54vh">' +
+      body +
+      "</div></div>",
+  );
+}
+
 function friends() {
   const msg = "<small id=socialMsg role=status></small>";
   if (!cloud)
@@ -6925,12 +7732,18 @@ function friends() {
   online();
   modal(
     "Friends · " + esc(handle),
-    row(
-      "<small id=presence></small>" +
-        sp +
-        btn("Leaderboard", () => leaderboard(), "trophy", "tiny") +
-        logout,
-    ) +
+    btn("Arena", () => arenaMenu("Play"), "trophy", "primary") +
+      row(
+        "<small id=presence></small>" +
+          sp +
+          btn(
+            "Leaderboard",
+            () => (desktop.emulator ? leaderboard() : arenaMenu("Ratings")),
+            "trophy",
+            "tiny",
+          ) +
+          logout,
+      ) +
       row(
         btn("Cloud sync", cloudDialog, "cloud") +
           btn("Public matchmaking", lobby, "swords") +
@@ -7330,7 +8143,7 @@ async function leaderboard(p = poolName(time()), history = [null]) {
   const names = ["Bullet", "Blitz", "Rapid", "Classical", "Daily", "Unlimited"];
   const index = history.length - 1;
   modal(
-    "Global leaderboard",
+    "Legacy standings",
     row(
       select(names, p, (n) => leaderboard(n)) +
         sp +
@@ -7391,9 +8204,20 @@ function ratingsPanel() {
   return (
     '<div class="card stack"><h3>Account ratings</h3>' +
     (handle
+      ? btn(
+          "Arena standings",
+          () => {
+            arenaMenu("Ratings");
+            if (arena?.ready) action("ladder", { pool: poolName(time()) });
+          },
+          "trophy",
+          "primary",
+        )
+      : "") +
+    (handle
       ? "<small>" +
         esc(handle) +
-        " · Both apps automatically confirm results after at least two plies. New pools start at 1200.</small>" +
+        " · Legacy standings. Rated play now uses Arena.</small>" +
         ["Bullet", "Blitz", "Rapid", "Classical", "Daily", "Unlimited"]
           .map((p) =>
             row(
@@ -7407,7 +8231,7 @@ function ratingsPanel() {
           .join("")
       : "<small>Sign in to sync your ratings across devices.</small>") +
     btn(
-      handle ? "Global leaderboard" : "Sign in for standings",
+      handle ? "Legacy standings" : "Sign in for standings",
       () => leaderboard(),
       "trophy",
       "primary",
@@ -7444,6 +8268,7 @@ function postCard() {
     });
 }
 function lobby() {
+  if (cfg.relayOnly) return arenaMenu("Play");
   if (!social?.open || state === "live")
     return notice("Connect and finish your game first.");
   quitQueue();
@@ -7456,7 +8281,7 @@ function lobby() {
       poolName(queueClock) +
       " · " +
       rating(queueClock) +
-      " account rating</p><small>Join to share your username, range, rating, time control and connection ID with signed-in players. Games count toward global standings. Both players must accept a direct peer connection. Closing this window leaves the pool. Stale listings expire from view after 75 seconds.</small>" +
+      " account rating</p><small>Join to share your username, range, rating, time control and connection ID with signed-in players. Direct games are casual. Use Arena for rated games. Both players must accept a direct peer connection. Closing this window leaves the pool. Stale listings expire from view after 75 seconds.</small>" +
       block(
         "Rating range ±",
         select([100, 200, 400, 4000], cfg.range || 200, (v) => {
@@ -7883,6 +8708,9 @@ function safety(x) {
   modal(
     "Player options · " + esc(n),
     (x.result === "*" ? "" : fairButton(x)) +
+      (x.arenaId && x.result !== "*"
+        ? btn("Attach game to report", () => arenaReport(x.arenaId))
+        : "") +
       (match?.chat
         ? btn("Disconnect chat and voice", () => {
             match.chat.close();
@@ -7943,6 +8771,8 @@ function restoreGame(d, name) {
     : null;
 }
 function resumeButton(x) {
+  if (x.arenaId && x.result === "*")
+    return btn("Rejoin", () => arenaMenu("Play"));
   return x.session && x.result === "*"
     ? btn("Rejoin", () => resumeGame(x), "rotate-ccw")
     : "";

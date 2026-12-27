@@ -136,3 +136,19 @@ My coach → Training impact compares equal time windows of up to 28 days on eac
 Training → Endgame school offers randomized White and Black exercises and an exam across seven topics. The bundled first-move results for 68 distinct positions were checked with the Lichess tablebase service (https://tablebase.lichess.ovh, https://github.com/lichess-org/lila-tablebase). Specific objectives such as finding a key square or mating in one narrow the accepted moves. Play it out uses a bot. Analysis offers a separate optional lookup for positions with at most seven pieces, subject to coverage. Only confirmed requests send a FEN to the service. Without a verified response the analysis is labeled engine only.
 
 After changing the opening data, run node tools/opening-index.mjs to regenerate public/positions.json. Run node tests/academy.mjs and node tests/academy-ui.mjs for the academy fixtures and desktop integration. Release checks now include these tests and the coaching fallback test.
+
+## Competitive multiplayer in 2.0
+
+Both players should sign in and open Friends → Arena. Choose a username challenge or the rated queue. The server validates moves, clocks, results and six rating pools. Disconnecting does not stop the clock. Reopen Arena to reconnect. The service seeds standings from the prior account ratings once. Statistics preserves earlier records. New direct games in 2.0 are casual. Older clients must upgrade to join Arena.
+
+Arena relays games, shared review, text and optional voice over TLS. The service can see traffic. Choose relay-only before connecting to avoid direct peer connections. Reconnecting requires fresh voice consent. Private clubs support up to 16 members. Organizers can run unrated round robins and Swiss events, handle disputed results and manage withdrawals.
+
+Use Cases to report a recent game. Evidence includes server moves and timing, excluding voice and chat. Cases expire 30 days after the last case action. Only the designated reviewer can adjudicate, excluding games they played. No restriction is automatic. A reviewer can clear a case or restrict rated play for one or seven days. The affected player can appeal once, or the reporter can appeal a clearance.
+
+### Operating Arena
+
+Set the REVIEWER_UID Worker secret to the verified account ID of the Firebase project owner with a registered ChessLab profile. Recheck it on ownership changes. Never put the ID in client configuration. Deploy with npx wrangler@4 deploy --config tools/arena/wrangler.jsonc and set the WebSocket URL in public/arena-config.json. For desktop integration tests start the demo-chesslab Auth and Firestore emulators and run the following on loopback only. Never set these test variables in production.
+
+    npx.cmd -y wrangler@4 dev --local --config tools/arena/wrangler.jsonc --port 18787 --var TEST_LOCAL:true --var FIRESTORE_HOST:http://127.0.0.1:18080 --persist-to build/arena-local
+
+The small pilot assumes no incremental spend within existing [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) and Firebase quotas. Continuous two-way 16 kHz PCM with base64 uses roughly 308 MB per hour before overhead. Shared chat traffic warnings start at 80% of 500 MB or 300,000 deliveries per UTC day. The relay stops forwarding chat at either threshold. Counters are checkpointed periodically. These limits cannot guarantee a billing ceiling or service availability. Monitor provider metrics including database writes before scaling beyond the single Arena object.
