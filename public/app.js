@@ -1,6 +1,18 @@
 import { track, chooseStep } from "./training-plan.js";
 import { decisions, summarize } from "./fair-play.js";
 import { syncLibrary, noteVersions, gameKey } from "./library-sync.js";
+import {
+  pace,
+  playable,
+  gameSource,
+  monday,
+  history as coachHistoryData,
+  weekly,
+  goal as coachGoal,
+  tips as focusTips,
+  shiftDay,
+  percent,
+} from "./coaching.js";
 import { reconcile } from "./recovery.js";
 import { sharedCoach } from "./shared-coach.js";
 import { matchChat } from "./match-chat.js";
@@ -336,6 +348,7 @@ const names = [
     "Training",
     "Library",
     "Statistics",
+    "My coach",
     "Import",
   ],
   icons = [
@@ -344,6 +357,7 @@ const names = [
     "graduation-cap",
     "library",
     "chart-pie",
+    "brain",
     "download",
   ];
 const bots = [
@@ -868,6 +882,7 @@ function setup() {
   let [n, s, d] = bot();
   return (
     recoveryPanel() +
+    reportNotice() +
     tabs(["Bots", "Friend"], friend ? "Friend" : "Bots", (v) => {
       friend = v === "Friend";
       render();
@@ -989,7 +1004,7 @@ function pickOpening() {
   $("#search").oninput = () => {
     $("#results").innerHTML = lines
       .filter((x) =>
-        (x.eco + x.name)
+        (x.eco + " " + x.kind + " " + x.name + " " + x.moves.join(" "))
           .toLowerCase()
           .includes($("#search").value.toLowerCase()),
       )
@@ -1135,6 +1150,9 @@ function played(m) {
   if (g.pool) {
     (g.elapsed ??= []).push(Math.max(0, (Date.now() - match.moveStart) / 1000));
     match.moveStart = Date.now();
+  } else if (seconds(g.time) && !g.time.includes("day")) {
+    (g.elapsed ??= [])[g.moves.length] = g.turnSpent || 0;
+    g.turnSpent = 0;
   }
   if (g.time.includes("day")) g.clock[s] = seconds(g.time);
   else g.clock[s] += Number(g.time.split("+")[1] || 0);
@@ -1198,6 +1216,7 @@ function finish(reason, winner) {
   close();
   study(g);
   monitorGame(g);
+  queueReviews([g], true);
   notice(reason + " · " + g.result);
 }
 function resign() {
@@ -1222,6 +1241,7 @@ setInterval(() => {
     persist();
   }
   let s = c.turn();
+  if (!g.pool) g.turnSpent = (g.turnSpent || 0) + dt;
   g.clock[s] = Math.max(0, g.clock[s] - dt);
   clocks();
   if (!g.clock[s]) {
@@ -1456,6 +1476,8 @@ function livePanel() {
                   if (g.moves.length <= g.base) break;
                   c.undo();
                   g.moves.pop();
+                  g.elapsed?.pop();
+                  g.turnSpent = 0;
                 } while (c.turn() !== g.me);
                 ply = g.moves.length;
                 hint = "";
@@ -2046,41 +2068,53 @@ function favorite() {
   panel();
   notice(g.star ? "Added to favorites" : "Removed from favorites");
 }
+async function reviewRows(x, active, update) {
+  const p = new Chess(x.start),
+    a = [];
+  let before = await reviewEngine(p.fen(), 10, 2);
+  for (let [i, san] of x.moves.entries()) {
+    if (!active()) return null;
+    update(i + 1);
+    let m = p.move(san),
+      after = !p.moves().length ? [] : await reviewEngine(p.fen(), 10, 2);
+    if (!before.length) break;
+    a.push({
+      ...grade(
+        before,
+        after[0]?.score ?? (p.isCheckmate() ? -10000 : 0),
+        m,
+        p.history(),
+      ),
+      side: m.color,
+    });
+    before = after;
+  }
+  for (const [i, r] of a.entries()) {
+    const old = x.report?.[i];
+    if (old?.best === r.best && old.due) {
+      r.due = old.due;
+      r.streak = old.streak;
+    }
+  }
+  return a;
+}
 async function review() {
   if (reviewing) return;
-  let x = g,
-    p = new Chess(x.start),
-    a = [];
+  const x = g;
   reviewing = true;
   try {
-    let before = await reviewEngine(p.fen(), 10, 2);
-    for (let [i, san] of x.moves.entries()) {
-      progress = "Reviewing " + (i + 1) + " / " + x.moves.length;
-      if (g === x && state === "study" && $("#review"))
-        $("#review").textContent = progress;
-      let m = p.move(san),
-        after = p.isGameOver() ? [] : await reviewEngine(p.fen(), 10, 2);
-      if (!before.length) break;
-      a.push({
-        ...grade(
-          before,
-          after[0]?.score ?? (p.isCheckmate() ? -10000 : 0),
-          m,
-          p.history(),
-        ),
-        side: m.color,
-      });
-      before = after;
-    }
-    for (const [i, r] of a.entries()) {
-      const old = x.report?.[i];
-      if (old?.best === r.best && old.due) {
-        r.due = old.due;
-        r.streak = old.streak;
-      }
-    }
+    const a = await reviewRows(
+      x,
+      () => true,
+      (i) => {
+        progress = "Reviewing " + i + " / " + x.moves.length;
+        if (g === x && state === "study" && $("#review"))
+          $("#review").textContent = progress;
+      },
+    );
     x.report = a;
     if (state === "study" && g === x) refreshReview();
+    if (view === "My coach") pages();
     await persist(x);
   } finally {
     reviewing = false;
@@ -2135,6 +2169,919 @@ function group(arr, fn) {
   }
   return [...m].sort((a, b) => b[1].length - a[1].length);
 }
+let batchBusy = false,
+  batchProgress = "",
+  batchFailed = 0,
+  batchEpoch = 0;
+const pendingReviews = () => (cfg.pendingReviews ??= []);
+function queueReviews(list, automatic = false) {
+  if (automatic && !cfg.autoReview) return;
+  const ids = new Set(pendingReviews());
+  const n = ids.size;
+  for (const x of list) if (playable(x) && !x.report?.length) ids.add(x.id);
+  cfg.pendingReviews = [...ids];
+  if (!automatic) {
+    cfg.queuePaused = false;
+    batchFailed = 0;
+    notice(
+      ids.size - n === 1 ? "One game added" : ids.size - n + " games added",
+    );
+  }
+  if (ids.size !== n || !automatic) saveLocal();
+  if (view === "My coach") pages();
+}
+function queueMarkup(s) {
+  const waiting = pendingReviews().length;
+  const missing = s.list.filter((x) => !x.report?.length);
+  const queued = new Set(pendingReviews());
+  const subset = missing.filter((x) => !queued.has(x.id));
+  return (
+    '<div class="card stack batchQueue">' +
+    row(
+      "<h3>Stockfish review queue</h3>" +
+        sp +
+        btn(
+          cfg.autoReview ? "Auto review on" : "Auto review off",
+          () => {
+            cfg.autoReview = !cfg.autoReview;
+            saveLocal();
+            pages();
+          },
+          "",
+          "tiny",
+        ),
+    ) +
+    "<small>Auto review adds newly finished and imported games. The queue runs one game at a time outside play, analysis and training. It resumes when ChessLab reopens.</small>" +
+    row(
+      (subset.length
+        ? btn(
+            "Review next " + Math.min(5, subset.length),
+            () => queueReviews(subset.slice(0, 5)),
+            "play",
+            "primary",
+          ) +
+          (subset.length > 5
+            ? btn(
+                "Queue all " + subset.length,
+                () => queueReviews(subset),
+                "list-plus",
+              )
+            : "")
+        : "") +
+        (waiting
+          ? btn(cfg.queuePaused ? "Resume queue" : "Pause queue", () => {
+              cfg.queuePaused = !cfg.queuePaused;
+              batchEpoch++;
+              saveLocal();
+              pages();
+            }) +
+            btn("Clear queue", () => {
+              cfg.pendingReviews = [];
+              batchEpoch++;
+              saveLocal();
+              pages();
+            })
+          : ""),
+      "wrap",
+    ) +
+    "<small id=queueStatus role=status>" +
+    esc(queueStatus()) +
+    "</small></div>"
+  );
+}
+function queueStatus() {
+  const count = pendingReviews().length;
+  return (
+    (count
+      ? count +
+        " queued · " +
+        (cfg.queuePaused ? "Paused" : batchProgress || "Waiting for Stockfish")
+      : "Queue empty") +
+    (batchFailed
+      ? " · " + batchFailed + " could not be reviewed. Requeue to retry."
+      : "")
+  );
+}
+function queuePaint() {
+  if ($("#queueStatus")) $("#queueStatus").textContent = queueStatus();
+}
+async function runQueue() {
+  if (
+    batchBusy ||
+    cfg.queuePaused ||
+    !pendingReviews().length ||
+    state !== "setup" ||
+    reviewing ||
+    syncing
+  )
+    return;
+  const epoch = batchEpoch,
+    id = pendingReviews()[0],
+    x = games.find((g) => g.id === id);
+  const active = () =>
+    epoch === batchEpoch &&
+    pendingReviews()[0] === id &&
+    !cfg.queuePaused &&
+    state === "setup" &&
+    !reviewing &&
+    !x?.report?.length;
+  batchBusy = true;
+  let remove = false;
+  try {
+    if (!x || !playable(x) || x.report?.length) {
+      remove = true;
+      return;
+    }
+    const rows = await reviewRows(x, active, (i) => {
+      batchProgress =
+        "Game in progress · " + i + " / " + x.moves.length + " plies";
+      queuePaint();
+    });
+    if (!active() || !rows) return;
+    if (!rows.length) throw Error("No engine result");
+    x.report = rows;
+    try {
+      await persist(x);
+    } catch (err) {
+      delete x.report;
+      throw err;
+    }
+    remove = true;
+  } catch {
+    batchFailed++;
+    remove = true;
+  } finally {
+    batchBusy = false;
+    batchProgress = "";
+    if (remove && pendingReviews()[0] === id) {
+      pendingReviews().shift();
+      saveLocal();
+      if (["My coach", "Statistics"].includes(view)) pages();
+      else if (view === "Library") library();
+    } else queuePaint();
+  }
+}
+setInterval(runQueue, 850);
+
+let coachRange = "12 weeks",
+  coachSource = "All games",
+  coachMetric = "Score",
+  weekOffset = 0;
+const coachDrafts = new Map();
+const dateLabel = (t) =>
+  new Date(t).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+const percentLabel = (v) => (v == null ? "—" : v + "%");
+function reportNotice() {
+  const end = monday(Date.now()),
+    from = shiftDay(end, -7);
+  const relevant = (x) => x.date >= from && x.date < end;
+  if (
+    cfg.readWeek === end ||
+    (!games.some((x) => playable(x) && relevant(x)) &&
+      !(cfg.sessions || []).some(relevant))
+  )
+    return "";
+  return row(
+    btn(
+      "Last week’s report",
+      () => {
+        weekOffset = 1;
+        coachSource = "All games";
+        cfg.readWeek = end;
+        saveLocal();
+        navigate("My coach");
+        $(".weeklyCoach")?.scrollIntoView({ block: "nearest" });
+      },
+      "calendar-days",
+      "tiny",
+    ) +
+      sp +
+      mini(
+        "x",
+        () => {
+          cfg.readWeek = end;
+          saveLocal();
+          panel();
+        },
+        "Dismiss report reminder",
+      ),
+  );
+}
+function trendSummary(h) {
+  const describe = (bs) => {
+    const n = bs.reduce((a, b) => a + b.total, 0);
+    const count = bs.reduce((a, b) => a + b.positions, 0);
+    const total = (key) => bs.reduce((a, b) => a + b[key], 0);
+    return n
+      ? n +
+          " games, " +
+          percentLabel(percent(total("wins") + total("draws") / 2, n)) +
+          " score" +
+          (count
+            ? ", " +
+              percent(total("errors"), count) +
+              " errors per 100 moves (" +
+              count +
+              " moves reviewed)"
+            : ", no moves reviewed")
+      : "no games";
+  };
+  const split = h.buckets.length / 2;
+  return (
+    "Earlier half · " +
+    describe(h.buckets.slice(0, split)) +
+    "\nLater half · " +
+    describe(h.buckets.slice(split))
+  );
+}
+function trendCoach(h) {
+  const s = h.now;
+  if (!s.total) return "";
+  const summary = [
+    coachRange,
+    coachSource,
+    trendSummary(h),
+    pace(s.list).summary,
+    s.reviewed + " reviewed games out of " + s.total,
+    "Accuracy " + percentLabel(s.accuracy),
+    ...[...s.phases].map(
+      ([k, p]) =>
+        k +
+        " average accuracy " +
+        Math.round(p.acc / p.count) +
+        "% on " +
+        p.count +
+        " moves",
+    ),
+    ...s.ranked
+      .slice(0, 4)
+      .map((t) => t.name + " in " + t.count + " distinct games"),
+    coachGoal(s),
+  ].join("\n");
+  const note = coachDrafts.get(summary);
+  return (
+    (note?.text
+      ? '<div class="coachDraft"><b>Local AI assessment</b><p>' +
+        esc(note.text) +
+        "</p></div>"
+      : note?.error
+        ? "<small>Model unavailable. Your measured trends are still here.</small>"
+        : "") +
+    row(
+      btn(
+        note?.busy ? "Writing…" : "Analyze my trends",
+        () =>
+          draftCoaching(
+            summary,
+            "Compare earlier and later performance, name a specific strength supported by the data if possible, and give a focused plan for the next three practice sessions. Mention small samples and avoid drawing conclusions from missing observations.",
+          ),
+        "sparkles",
+        "tiny",
+      ) +
+        (note?.text
+          ? mini(
+              "volume-2",
+              () => {
+                if (cfg.silent) return notice("Enable sound first.");
+                unlockVoice();
+                readNote(note.text);
+              },
+              "Read assessment",
+            )
+          : ""),
+    )
+  );
+}
+async function draftCoaching(summary, instruction) {
+  if (coachDrafts.get(summary)?.busy) return;
+  if (!cfg.model || !models.includes(cfg.model))
+    return notice("Choose or install a local coaching model in Components.");
+  const item = { busy: true };
+  coachDrafts.set(summary, item);
+  pages();
+  try {
+    const prompt =
+      "You are a chess coach. Write plain English for the player using only these aggregate statistics. Do not infer ratings, causes or unreported games. Use at most 110 words. " +
+      instruction +
+      "\n" +
+      summary;
+    const response = await fetch("/api/coach", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: cfg.model, prompt }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!response.ok) throw Error();
+    const reply = await response.json();
+    if (typeof reply !== "string" || !reply.trim()) throw Error();
+    item.text = reply.trim().slice(0, 1400);
+  } catch {
+    item.error = true;
+  } finally {
+    item.busy = false;
+    if (view === "My coach") pages();
+  }
+}
+
+function personalPrep(s) {
+  const p = pace(s.list),
+    groups = new Map();
+  for (const x of s.list) {
+    if (x.start && x.start !== start) continue;
+    for (let n = Math.min(x.moves.length, 24); n > 0; n--) {
+      const moves = x.moves.slice(0, n),
+        name = book.get(moves.join(" "));
+      if (!name || (n === 1 && x.me === "b")) continue;
+      const key = x.me + " " + name.split(":")[0];
+      const group = groups.get(key) || {
+        name: name.split(":")[0],
+        side: x.me,
+        total: 0,
+        points: 0,
+      };
+      group.total++;
+      const score =
+        x.result === "1/2-1/2"
+          ? 0.5
+          : Number(x.result === (x.me === "w" ? "1-0" : "0-1"));
+      group.points += score;
+      if (!group.line || score < group.score) {
+        group.line = { moves, name };
+        group.score = score;
+      }
+      groups.set(key, group);
+      break;
+    }
+  }
+  const targets = [...groups.values()]
+    .filter((a) => a.total >= 2 && a.points / a.total <= 0.5)
+    .sort(
+      (a, b) => a.points / a.total - b.points / b.total || b.total - a.total,
+    )
+    .slice(0, 3);
+  return (
+    '<section class="card stack"><h3>Time management</h3><p>' +
+    esc(
+      p.summary ||
+        "Review timed ChessLab games to compare quick and slower decisions.",
+    ) +
+    "</p><small>Only recorded timings on reviewed moves. Book and forced moves are excluded.</small>" +
+    (p.cases.length
+      ? btn("Review quick mistakes", () => showCases(p), "timer", "tiny")
+      : "") +
+    '</section><section class="card stack"><h3>Opening practice</h3><small>Opening families played at least twice on the same side with a score of 50% or less. Rehearse the book line from a difficult game.</small>' +
+    targets
+      .map((a) =>
+        row(
+          "<div><b>" +
+            esc(a.name) +
+            "</b><br><small>" +
+            color(a.side) +
+            " · " +
+            a.total +
+            " games · " +
+            percent(a.points, a.total) +
+            "% score</small></div>" +
+            sp +
+            btn(
+              "Rehearse",
+              () => startLine(a.line, a.side),
+              "",
+              "tiny",
+              a.line.moves.join(" "),
+            ),
+          "wrap",
+        ),
+      )
+      .join("") +
+    (!targets.length
+      ? "<small>No repeated opening struggles in this selection.</small>"
+      : "") +
+    "</section>"
+  );
+}
+function coachPage() {
+  const gamesHere = games.filter(
+    (x) =>
+      playable(x) &&
+      (coachSource === "All games" || gameSource(x) === coachSource),
+  );
+  const h = coachHistoryData(gamesHere, coachRange);
+  const s = h.now,
+    recurring = s.ranked.filter((t) => t.count >= 2);
+  const control = (name, choices, current, apply) =>
+    "<label>" +
+    name +
+    select(choices, current, (v) => {
+      apply(v);
+      pages();
+    }) +
+    "</label>";
+  const strongest = [...s.phases]
+    .filter(([, p]) => p.count >= 10)
+    .sort((a, b) => b[1].acc / b[1].count - a[1].acc / a[1].count)[0];
+  return (
+    '<div class="coachHome stack">' +
+    '<div class="row wrap coachFilters"><h2>Coaching dashboard</h2>' +
+    sp +
+    control(
+      "History",
+      ["4 weeks", "12 weeks", "12 months", "All time"],
+      coachRange,
+      (v) => (coachRange = v),
+    ) +
+    control(
+      "Games",
+      ["All games", "ChessLab PvP", "Imports", "Bots"],
+      coachSource,
+      (v) => (coachSource = v),
+    ) +
+    "</div>" +
+    "<div class=coachTiles>" +
+    [
+      [
+        s.total,
+        "Games",
+        s.wins + " wins · " + s.draws + " draws · " + s.losses + " losses",
+      ],
+      [percentLabel(s.score), "Score", "Draws count as half a point"],
+      [
+        percentLabel(s.accuracy),
+        "Move accuracy",
+        s.reviewed + " reviewed · " + s.positions + " moves",
+      ],
+      [
+        s.rate ?? "—",
+        "Errors per 100 moves",
+        s.blunders + " blunders in reviewed games",
+      ],
+    ]
+      .map(
+        ([v, k, detail]) =>
+          '<div class="card"><small>' +
+          k +
+          "</small><strong>" +
+          v +
+          "</strong><small>" +
+          detail +
+          "</small></div>",
+      )
+      .join("") +
+    "</div>" +
+    '<div class="coachGrid"><div class=stack>' +
+    '<section class="card stack">' +
+    row(
+      "<h3>Performance over time</h3>" +
+        sp +
+        control(
+          "Metric",
+          ["Score", "Accuracy", "Errors per 100", "Games"],
+          coachMetric,
+          (v) => (coachMetric = v),
+        ),
+      "wrap",
+    ) +
+    timeline(h.buckets) +
+    '<small style="white-space:pre-line">' +
+    esc(trendSummary(h)) +
+    "</small>" +
+    "<small>Choose a bar to inspect its games. A dash means no data. The final period is in progress.</small></section>" +
+    personalPrep(s) +
+    '<section class="card stack"><h3>Recurring weaknesses</h3><small>Each pattern must appear in two or more games. A missed opportunity means losing at least five points on the engine’s 0–100 evaluation scale. Only your moves count.</small>' +
+    (recurring.length
+      ? recurring
+          .map(
+            (t) =>
+              '<div class="coachPattern">' +
+              row(
+                "<b>" +
+                  esc(t.name) +
+                  "</b>" +
+                  sp +
+                  "<small>" +
+                  t.count +
+                  " / " +
+                  s.reviewed +
+                  " reviewed games</small>",
+                "wrap",
+              ) +
+              '<progress value="' +
+              t.count +
+              '" max="' +
+              s.reviewed +
+              '"></progress><small>' +
+              esc(focusTips[t.name]) +
+              "</small>" +
+              row(
+                btn(
+                  "Inspect " + t.cases.length + " moves",
+                  () => showCases(t),
+                  "search",
+                  "tiny",
+                ) +
+                  btn(
+                    "Practice this pattern",
+                    () => practiceCases(t),
+                    "target",
+                    "tiny",
+                  ),
+                "wrap",
+              ) +
+              "</div>",
+          )
+          .join("")
+      : "<p>" +
+        esc(
+          s.reviewed
+            ? "No recurring pattern yet. Review more games to build a larger sample."
+            : "Review games below to identify patterns.",
+        ) +
+        "</p>") +
+    (s.phases.size
+      ? "<h3>Accuracy by phase</h3>" +
+        [...s.phases]
+          .map(([name, p]) =>
+            row(
+              esc(name) +
+                sp +
+                "<small>" +
+                p.count +
+                " moves</small><b>" +
+                Math.round(p.acc / p.count) +
+                "%</b>",
+            ),
+          )
+          .join("")
+      : "") +
+    (strongest
+      ? "<small>Highest average among phases with 10+ moves · " +
+        esc(strongest[0]) +
+        "</small>"
+      : "") +
+    "</section>" +
+    queueMarkup(s) +
+    "</div><div class=stack>" +
+    weekCard(gamesHere) +
+    '<section class="card stack"><h3>Coach’s focus</h3><p>' +
+    esc(coachGoal(s)) +
+    "</p>" +
+    trendCoach(h) +
+    (s.ranked.length
+      ? btn(
+          "Retry an example",
+          () => practiceCases(s.ranked[0]),
+          "rotate-ccw",
+          "primary",
+        )
+      : btn("Open training", () => navigate("Training"), "graduation-cap")) +
+    "<small>Recommendations use your selected history. Imported, bot and ChessLab games can be viewed separately.</small></section></div></div></div>"
+  );
+}
+function timeline(buckets) {
+  const key = {
+    Score: "score",
+    Accuracy: "accuracy",
+    "Errors per 100": "rate",
+    Games: "total",
+  }[coachMetric];
+  const max =
+    key === "total" || key === "rate"
+      ? Math.max(1, ...buckets.map((b) => b[key] || 0))
+      : 100;
+  return (
+    "<div class=coachTimeline>" +
+    buckets
+      .map((b, i) => {
+        const value = b[key],
+          label =
+            value == null
+              ? "—"
+              : value + (["accuracy", "score"].includes(key) ? "%" : "");
+        const title =
+          dateLabel(b.from) +
+          " – " +
+          dateLabel(b.to - 1) +
+          " · " +
+          label +
+          " · " +
+          b.total +
+          " games";
+        return (
+          '<button title="' +
+          esc(title) +
+          '" aria-label="' +
+          esc(title) +
+          '" ' +
+          act(() => periodGames(b)) +
+          "><b>" +
+          label +
+          '</b><span><i style="height:' +
+          (value == null ? 0 : Math.max(1, (value * 100) / max)) +
+          '%"></i></span><small>' +
+          (buckets.length > 6 && i % 2 && i !== buckets.length - 1
+            ? ""
+            : new Date(b.from).toLocaleDateString(undefined, {
+                month: "short",
+                ...(coachRange === "12 months"
+                  ? { year: "2-digit" }
+                  : { day: "numeric" }),
+              })) +
+          "</small></button>"
+        );
+      })
+      .join("") +
+    "</div>"
+  );
+}
+function periodGames(s) {
+  modal(
+    dateLabel(s.from) + " – " + dateLabel(s.to - 1),
+    "<p>" +
+      s.total +
+      " games · " +
+      s.reviewed +
+      " reviewed · " +
+      percentLabel(s.score) +
+      " score</p>" +
+      '<div class="stack scroll" style="max-height:50vh">' +
+      s.list
+        .slice(0, 60)
+        .map((x) =>
+          btn(
+            esc(
+              dateLabel(x.date) +
+                " · " +
+                x.white +
+                " vs " +
+                x.black +
+                " · " +
+                x.result,
+            ),
+            () => {
+              close();
+              study(x);
+            },
+            "",
+            "tiny",
+          ),
+        )
+        .join("") +
+      "</div>" +
+      (s.list.length > 60 ? "<small>Showing the latest 60 games.</small>" : ""),
+  );
+}
+function showCases(t) {
+  modal(
+    esc(t.name),
+    "<small>Most costly moves first. Open the position before the move or try it again.</small>" +
+      '<div class="stack scroll" style="max-height:55vh">' +
+      t.cases
+        .slice(0, 40)
+        .map(
+          ({ x, i, r }) =>
+            '<div class="card stack"><small>' +
+            esc(
+              dateLabel(x.date) +
+                " · " +
+                x.white +
+                " vs " +
+                x.black +
+                " · " +
+                r.phase,
+            ) +
+            "</small><b>" +
+            esc(x.moves[i] + " → " + r.best) +
+            " · " +
+            Math.round(r.loss) +
+            " points lost</b>" +
+            row(
+              btn(
+                "Open position",
+                () => {
+                  close();
+                  study(x, i);
+                },
+                "eye",
+                "tiny",
+              ) +
+                btn(
+                  "Retry",
+                  () => {
+                    close();
+                    retry(x, i);
+                  },
+                  "target",
+                  "tiny",
+                ),
+            ) +
+            "</div>",
+        )
+        .join("") +
+      "</div>" +
+      (t.cases.length > 40
+        ? "<small>Showing the 40 largest losses.</small>"
+        : ""),
+  );
+}
+function practiceCases(t, index = 0) {
+  const { x, i } = t.cases[index];
+  retry(x, i);
+  lesson.pattern = { t, index };
+  panel();
+}
+function patternTools(l) {
+  const { t, index } = l.pattern;
+  return (
+    '<div class="card stack"><b>' +
+    esc(t.name) +
+    " · " +
+    (index + 1) +
+    " / " +
+    t.cases.length +
+    "</b>" +
+    (l.done && index + 1 < t.cases.length
+      ? btn(
+          "Next example",
+          () => practiceCases(t, index + 1),
+          "arrow-right",
+          "primary",
+        )
+      : "") +
+    btn("Back to dashboard", () => navigate("My coach"), "arrow-left") +
+    "</div>"
+  );
+}
+function weekCard(source) {
+  const w = weekly(source, cfg.sessions || [], weekOffset);
+  const a = w.current,
+    b = w.previous;
+  const date = dateLabel(w.from) + " – " + dateLabel(w.to - 1);
+  const compare = weekOffset
+    ? "Previous Monday–Sunday"
+    : "Same portion of last week";
+  const lines = [
+    ["Games", a.total, b.total],
+    ["Score", percentLabel(a.score), percentLabel(b.score)],
+    ["Accuracy", percentLabel(a.accuracy), percentLabel(b.accuracy)],
+    ["Reviewed", a.reviewed, b.reviewed],
+    ["Errors / 100", a.rate ?? "—", b.rate ?? "—"],
+    ["Blunders", a.blunders, b.blunders],
+    ["Drills", a.drills, b.drills],
+    ["Unassisted", a.clean, b.clean],
+  ];
+  const goal = coachGoal(a);
+  const plan = a.ranked.length
+    ? "Retry " +
+      Math.min(3, a.ranked[0].cases.length) +
+      (a.ranked[0].cases.length === 1 ? " position on " : " positions on ") +
+      a.ranked[0].name.toLowerCase() +
+      " and aim for one unassisted solve."
+    : a.total && !a.reviewed
+      ? "Queue your latest games for review."
+      : "Solve three guided drills, then play a game.";
+  const summary = [
+    "ChessLab · Weekly improvement report",
+    date + " · " + coachSource + (weekOffset ? "" : " · in progress"),
+    "Comparison · " + compare,
+    pace(a.list).summary,
+    ...lines.map(([name, x, y]) => name + " · " + x + " (previous " + y + ")"),
+    "Drills include all training. Accuracy and errors use reviewed moves only.",
+    ...a.ranked
+      .filter((t) => t.count >= 2)
+      .slice(0, 3)
+      .map((t) => t.name + " in " + t.count + " distinct games."),
+    goal,
+    "Next step · " + plan,
+  ].join("\n");
+  const draft = coachDrafts.get(summary);
+  const text =
+    summary + (draft?.text ? "\n\nLocal AI coach\n" + draft.text : "");
+  const ai = () =>
+    draftCoaching(
+      summary,
+      "Compare weeks with observations and suggest a specific thinking exercise. Mention limited data.",
+    );
+  return (
+    '<section class="card stack weeklyCoach">' +
+    row(
+      "<h3>Weekly report</h3>" +
+        sp +
+        mini(
+          "chevron-left",
+          () => {
+            weekOffset++;
+            pages();
+          },
+          "Earlier week",
+        ) +
+        (weekOffset
+          ? mini(
+              "chevron-right",
+              () => {
+                weekOffset--;
+                pages();
+              },
+              "Later week",
+            )
+          : ""),
+    ) +
+    "<b>" +
+    esc(date) +
+    "</b><small>" +
+    esc(coachSource) +
+    " · " +
+    compare +
+    ". Training includes all drills. The history filter applies to the trend chart and focus.</small>" +
+    "<table><thead><tr><th>Metric</th><th>" +
+    (weekOffset ? "Selected" : "This week") +
+    "</th><th>Previous</th></tr></thead><tbody>" +
+    lines
+      .map(
+        ([k, x, y]) =>
+          "<tr><td>" + k + "</td><td>" + x + "</td><td>" + y + "</td></tr>",
+      )
+      .join("") +
+    "</tbody></table><p>" +
+    esc(goal) +
+    "</p><small>" +
+    esc(plan) +
+    "</small>" +
+    (a.ranked.length
+      ? btn(
+          "Practice weekly focus",
+          () => practiceCases(a.ranked[0]),
+          "target",
+          "tiny",
+        )
+      : "") +
+    (draft?.text
+      ? "<div class=coachDraft><b>Local AI coach</b><p>" +
+        esc(draft.text) +
+        "</p></div>"
+      : draft?.error
+        ? "<small>Local model unavailable. Your measured report is still here.</small>"
+        : "") +
+    row(
+      (a.total || a.drills
+        ? btn(
+            draft?.busy
+              ? "Writing…"
+              : draft?.text
+                ? "Regenerate"
+                : "AI commentary",
+            ai,
+            "sparkles",
+            "tiny",
+          )
+        : "") +
+        btn(
+          "Read aloud",
+          () => {
+            if (cfg.silent) return notice("Turn on sound in Settings.");
+            unlockVoice();
+            readNote(draft?.text || goal + " " + plan);
+          },
+          "volume-2",
+          "tiny",
+        ) +
+        btn(
+          "Save report",
+          () => {
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(
+              new Blob([text], { type: "text/plain;charset=utf-8" }),
+            );
+            link.download =
+              "ChessLab-week-" +
+              new Date(w.from).toLocaleDateString("sv-SE") +
+              ".txt";
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+          },
+          "download",
+          "tiny",
+        ),
+      "wrap",
+    ) +
+    (weekOffset
+      ? btn(
+          "Current week",
+          () => {
+            weekOffset = 0;
+            pages();
+          },
+          "calendar-days",
+          "tiny",
+        )
+      : "") +
+    "</section>"
+  );
+}
+
 function stats() {
   let a = games.filter((x) => x.me && x.result && x.result !== "*"),
     rates = a
@@ -2293,59 +3240,66 @@ function library() {
 }
 function pages() {
   $("#page").innerHTML =
-    view === "Statistics"
-      ? stats()
-      : view === "Library"
-        ? "<div class=stack>" +
-          row(
-            field(
-              "filter",
-              filter,
-              "Search players, openings, dates, URLs or notes",
-            ) +
-              btn(
-                "Favorites",
-                () => {
-                  stars = !stars;
-                  pages();
-                },
-                "heart",
-                stars ? "active loved" : "",
+    view === "My coach"
+      ? coachPage()
+      : view === "Statistics"
+        ? stats()
+        : view === "Library"
+          ? "<div class=stack>" +
+            row(
+              field(
+                "filter",
+                filter,
+                "Search players, openings, dates, URLs or notes",
               ) +
-              mini("cloud", cloudDialog, "Cloud sync") +
-              mini("archive", backups, "Backup or restore"),
-          ) +
-          "<div class=grid id=list></div></div>"
-        : '<div class=grid><div class="stack card"><h2>Chess.com</h2><p>Connect a username to sync public standard games on startup and every hour. Paste a game link after syncing to open it.</p>' +
-          field("username", cfg.username, "Chess.com username") +
-          btn(
-            "Sync games",
-            () => sync($("#username").value.trim()),
-            "refresh-cw",
-            "primary",
-          ) +
-          btn("Disconnect", () => {
-            cfg.username = "";
-            save();
-            pages();
-          }) +
-          "<small id=status>" +
-          esc(syncText) +
-          "</small>" +
-          field("url", "", "Chess.com game URL") +
-          btn("Open game", openURL) +
-          '</div><div class="card stack"><h2>Paste PGN or FEN</h2><textarea id=pgn rows=9></textarea>' +
-          btn("Analyze", () => {
-            let t = $("#pgn").value.trim();
-            if (validateFen(t).ok)
-              study({ start: t, moves: [], white: profile, black: "Study" });
-            else {
-              let x = parsePGN(t);
-              persist(x);
-              study(x);
-            }
-          }) +
-          "</div></div>";
+                btn(
+                  "Favorites",
+                  () => {
+                    stars = !stars;
+                    pages();
+                  },
+                  "heart",
+                  stars ? "active loved" : "",
+                ) +
+                mini(
+                  "brain",
+                  () => navigate("My coach"),
+                  "Review queue and coaching",
+                ) +
+                mini("cloud", cloudDialog, "Cloud sync") +
+                mini("archive", backups, "Backup or restore"),
+            ) +
+            "<div class=grid id=list></div></div>"
+          : '<div class=grid><div class="stack card"><h2>Chess.com</h2><p>Connect a username to sync public standard games on startup and every hour. Paste a game link after syncing to open it.</p>' +
+            field("username", cfg.username, "Chess.com username") +
+            btn(
+              "Sync games",
+              () => sync($("#username").value.trim()),
+              "refresh-cw",
+              "primary",
+            ) +
+            btn("Disconnect", () => {
+              cfg.username = "";
+              save();
+              pages();
+            }) +
+            "<small id=status>" +
+            esc(syncText) +
+            "</small>" +
+            field("url", "", "Chess.com game URL") +
+            btn("Open game", openURL) +
+            '</div><div class="card stack"><h2>Paste PGN or FEN</h2><textarea id=pgn rows=9></textarea>' +
+            btn("Analyze", () => {
+              let t = $("#pgn").value.trim();
+              if (validateFen(t).ok)
+                study({ start: t, moves: [], white: profile, black: "Study" });
+              else {
+                let x = parsePGN(t);
+                persist(x);
+                study(x);
+              }
+            }) +
+            "</div></div>";
   if (view === "Library") {
     $("#filter").oninput = (e) => {
       filter = e.target.value.toLowerCase();
@@ -2423,6 +3377,7 @@ async function sync(name) {
       for (const x of batch) privateSync?.localGame(x);
       await db.setMany(batch.map((x) => [x.id, x]));
       games.push(...batch);
+      queueReviews(batch, true);
       count += batch.length;
       games.sort((a, b) => b.date - a.date);
       cfg.synced ??= {};
@@ -2498,13 +3453,15 @@ function trainingPanel() {
               black: "Black",
             }),
           )) +
-      (lesson.line
-        ? lineActions(lesson)
-        : lesson.guided
-          ? guidedTools(lesson)
-          : lesson.generated
-            ? lessonTools(lesson)
-            : "") +
+      (lesson.pattern
+        ? patternTools(lesson)
+        : lesson.line
+          ? lineActions(lesson)
+          : lesson.guided
+            ? guidedTools(lesson)
+            : lesson.generated
+              ? lessonTools(lesson)
+              : "") +
       btn("Training menu", training, "arrow-left")
     );
   return (
@@ -2514,7 +3471,15 @@ function trainingPanel() {
       if (v === "Openings") explore();
     }) +
     (topic === "Openings"
-      ? field("query", query, "Search openings") +
+      ? field("query", query, "Opening, ECO or moves") +
+        select(
+          ["All lines", "Named", "Transpositions", "Stockfish"],
+          lineKind,
+          (v) => {
+            lineKind = v;
+            explore();
+          },
+        ) +
         practiceHeader() +
         btn(rep ? "All openings" : "My repertoire", () => {
           rep = !rep;
@@ -3062,65 +4027,98 @@ function lineActions(l) {
   );
 }
 
-function explore() {
+let lineKind = "All lines";
+function explore(page = 0) {
   $("#query").oninput = (e) => {
     query = e.target.value;
     explore();
   };
   cfg.rep ??= [];
-  $("#explorer").innerHTML = lines
-    .filter(
-      (x) =>
-        (!rep || cfg.rep.includes(x.name)) &&
-        (repertoireSide === "w" || x.moves.length > 1) &&
-        (x.name + x.eco).toLowerCase().includes(query.toLowerCase()),
-    )
-    .slice(0, 35)
-    .map(
-      (x) =>
-        "<div><b>" +
-        esc(x.name) +
-        "</b><br><small>" +
-        esc(x.moves.join(" ")) +
-        (cfg.openingScores?.[openingKey(x, repertoireSide)]
-          ? " · Next review " +
-            new Date(
-              cfg.openingScores[openingKey(x, repertoireSide)].due,
-            ).toLocaleString()
-          : "") +
+  const matches = lines.filter(
+    (x) =>
+      (!rep || cfg.rep.includes(x.name)) &&
+      (repertoireSide === "w" || x.moves.length > 1) &&
+      (lineKind === "All lines" || x.kind === lineKind) &&
+      (x.name + " " + x.eco + " " + x.moves.join(" ")).toLowerCase().includes(
+        query
+          .trim()
+          .toLowerCase()
+          .replace(/\d+\.+\s*/g, ""),
+      ),
+  );
+  const size = 25,
+    total = Math.ceil(matches.length / size);
+  const nav = () =>
+    row(
+      (page ? btn("Previous", () => explore(page - 1), "", "tiny") : "") +
+        "<small>" +
+        matches.length +
+        " lines" +
+        (total ? " · " + (page + 1) + " / " + total : "") +
         "</small>" +
-        row(
-          btn("Practice", () => startLine(x, repertoireSide), "", "tiny") +
-            btn("Learn", () => drill(x.name, start, x.moves), "", "tiny") +
-            btn(
-              "Explore",
-              () =>
-                study({
-                  white: "White",
-                  black: "Black",
-                  start,
-                  moves: x.moves,
-                }),
-              "",
-              "tiny",
-            ) +
-            mini(
-              cfg.rep.includes(x.name) ? "bookmark-check" : "bookmark",
-              () => {
-                cfg.rep = cfg.rep.includes(x.name)
-                  ? cfg.rep.filter((n) => n !== x.name)
-                  : [...cfg.rep, x.name];
-                save();
-                panel();
-                explore();
-              },
-              "Toggle repertoire",
-            ),
-          "wrap",
-        ) +
-        "</div>",
-    )
-    .join("");
+        sp +
+        (page + 1 < total
+          ? btn("Next", () => explore(page + 1), "", "tiny")
+          : ""),
+      "wrap",
+    );
+  const el = $("#explorer");
+  el.innerHTML =
+    nav() +
+    (!total ? "<small>Try another search or line type.</small>" : "") +
+    matches
+      .slice(page * size, (page + 1) * size)
+      .map(
+        (x) =>
+          "<div><small>" +
+          x.eco +
+          " · " +
+          x.kind +
+          "</small><br><b>" +
+          esc(x.name) +
+          "</b><br><small>" +
+          esc(x.moves.join(" ")) +
+          (cfg.openingScores?.[openingKey(x, repertoireSide)]
+            ? " · Next review " +
+              new Date(
+                cfg.openingScores[openingKey(x, repertoireSide)].due,
+              ).toLocaleString()
+            : "") +
+          "</small>" +
+          row(
+            btn("Practice", () => startLine(x, repertoireSide), "", "tiny") +
+              btn("Learn", () => drill(x.name, start, x.moves), "", "tiny") +
+              btn(
+                "Explore",
+                () =>
+                  study({
+                    white: "White",
+                    black: "Black",
+                    start,
+                    moves: x.moves,
+                  }),
+                "",
+                "tiny",
+              ) +
+              mini(
+                cfg.rep.includes(x.name) ? "bookmark-check" : "bookmark",
+                () => {
+                  cfg.rep = cfg.rep.includes(x.name)
+                    ? cfg.rep.filter((n) => n !== x.name)
+                    : [...cfg.rep, x.name];
+                  save();
+                  panel();
+                  explore();
+                },
+                "Toggle repertoire",
+              ),
+            "wrap",
+          ) +
+          "</div>",
+      )
+      .join("") +
+    (total > 1 ? nav() : "");
+  el.scrollTop = 0;
   paint();
 }
 let pieces = "KQRBNPkqrbnp.",
@@ -4527,7 +5525,7 @@ function attachLibrary() {
     status: libraryStatus,
     render: () => {
       if (view === "Library") library();
-      else if (view === "Statistics") pages();
+      else if (view === "Statistics" || view === "My coach") pages();
       else if (state === "study") {
         if ($("#notes")) $("#notes").value = g.notes || "";
         panel();
@@ -5838,6 +6836,7 @@ function backups() {
             for (const x of batch) privateSync?.localGame(x);
             await db.setMany(batch.map((x) => [x.id, x]));
             games.push(...batch);
+            queueReviews(batch, true);
             games.sort((a, b) => b.date - a.date);
             close();
             pages();

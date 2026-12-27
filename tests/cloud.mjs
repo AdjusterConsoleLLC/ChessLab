@@ -120,7 +120,7 @@ try {
   await click(p, "Openings");
   await p.fill("#query", "Sicilian Defense");
   await p.locator('#explorer [title="Toggle repertoire"]').first().click();
-  await p.locator("#panel select").first().selectOption({ label: "Black" });
+  await p.locator("#panel select").filter({hasText:"Black"}).selectOption({ label: "Black" });
   await click(p, "Practice");
   await play(p, "b");
   await click(p, "Back to openings");

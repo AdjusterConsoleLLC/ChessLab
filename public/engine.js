@@ -2,15 +2,22 @@ import { Chess } from "./chess.js";
 export const book = new Map(),
   lines = [];
 export async function load() {
-  for (let f of "abcde") {
+  for (let f of [..."abcde", "orders", "branches"]) {
     for (let row of (await (await fetch(f + ".tsv")).text())
       .trim()
       .split(/\r?\n/)
       .slice(1)) {
       let [eco, name, pgn] = row.split("\t"),
         moves = pgn.replace(/\d+\. */g, "").split(/ +/);
-      book.set(moves.join(" "), name);
-      lines.push({ eco, name, moves });
+      const kind =
+        f === "orders"
+          ? "Transpositions"
+          : f === "branches"
+            ? "Stockfish"
+            : "Named";
+      if (kind !== "Stockfish")
+        book.set(moves.join(" "), name.split(" · via ")[0]);
+      lines.push({ eco, name, moves, kind });
     }
   }
 }

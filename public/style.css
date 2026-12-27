@@ -948,3 +948,34 @@ button.bookControl:hover {
 .fairChart>div{display:flex;align-items:end;overflow-x:auto;gap:3px;height:72px;padding:5px 0}
 .fairChart button{display:flex;align-items:end;flex:1 0 10px;min-width:10px;max-width:26px;height:100%;padding:0;border:0;background:var(--bg)}
 .fairChart button span{display:block;width:100%;border-radius:3px}
+
+/* Personal coaching dashboard */
+@media(min-width:801px){aside{overflow-y:auto}}
+.coachHome,.coachGrid,.coachGrid>.stack,.coachGrid .card{min-width:0}
+.coachHome h2,.coachHome h3,.coachHome p{margin:0}
+.coachHome label{display:grid;gap:4px;color:var(--mut);font-size:12px}
+.coachHome select{width:auto;color:var(--fg);font-size:14px;padding:6px 10px}
+.coachHome .card{padding:18px}
+.coachHome .row{flex-wrap:wrap}
+.coachTiles,.coachGrid{display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.coachTiles .card{display:grid;align-content:start;gap:4px}
+.coachTiles strong{font-size:clamp(24px,2.25vw,36px);font-variant-numeric:tabular-nums;line-height:1.22}
+.coachTiles .card:first-child{background:color-mix(in srgb,var(--green) 12%,var(--card))}
+.coachGrid{grid-template-columns:minmax(0,1.5fr) minmax(328px,1fr)}
+.coachTimeline{display:flex;min-height:166px;gap:3px;overflow-x:auto}
+.coachTimeline button{background:transparent;border:0;border-radius:6px;padding:2px;flex:1 0 29px;display:grid;grid-template-rows:22px 122px 32px;grid-template-columns:100%;font-size:11px;gap:5px}
+.coachTimeline button:hover,.coachTimeline button:focus-visible{background:var(--field)}
+.coachTimeline span{display:flex;align-items:end;background:var(--field);border-radius:5px;height:100%}
+.coachTimeline i{background:var(--green);display:block;width:100%;border-radius:5px;opacity:.8}
+.coachTimeline button:last-child i{background:#649ade}
+.coachTimeline small{line-height:1.18;font-size:11px;align-self:start}
+.coachPattern{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:14px}
+.coachPattern progress{accent-color:var(--green);height:7px;width:100%}
+.weeklyCoach table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.weeklyCoach td,.weeklyCoach th{border-bottom:1px solid var(--line);text-align:right;padding:6px 0;font-size:14px}
+.weeklyCoach td:first-child,.weeklyCoach th:first-child{text-align:left}
+.weeklyCoach th{color:var(--mut);font-weight:500}
+.coachDraft{border-left:3px solid var(--green);padding:0 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.coachHome .tiny{white-space:normal}
+@media(max-width:1120px){.coachGrid{grid-template-columns:100%}.coachTiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.coachHome .card{padding:12px}.coachTiles{gap:6px}.coachFilters h2{width:100%}}
